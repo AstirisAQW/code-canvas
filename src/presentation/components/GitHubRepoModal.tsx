@@ -18,6 +18,7 @@ import { parseGitHubRepoInput, type GitHubRepoTarget } from '../../domain/github
 import type { WorkspaceError } from '../../domain/types';
 import type { GitHubRepoInspection } from '../../infrastructure/githubRepository';
 import { cn } from '../theme/cn';
+import { trapModalTabKey } from '../theme/modalFocus';
 
 interface GitHubRepoModalProps {
   initialInspection: GitHubRepoInspection | null;
@@ -68,8 +69,22 @@ export function GitHubRepoModal({
   useEffect(() => {
     if (!inspection) {
       repoInputRef.current?.focus();
+    } else {
+      dialogRef.current?.focus();
     }
   }, [inspection]);
+
+  useEffect(() => {
+    function handleWindowKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      }
+    }
+
+    window.addEventListener('keydown', handleWindowKeyDown);
+    return () => window.removeEventListener('keydown', handleWindowKeyDown);
+  }, [onClose]);
 
   const folderSummary = useMemo(() => {
     if (!inspection) return null;
@@ -85,12 +100,11 @@ export function GitHubRepoModal({
     setRepoInput(nextValue);
     if (inlineError) setInlineError(null);
 
-    // Auto-fill optional branch & subfolder when the user pastes a /tree/... or /blob/... URL.
-    if (nextValue.includes('/tree/') || nextValue.includes('/blob/')) {
+    if (/github\.com\//i.test(nextValue)) {
       const parsed = parseGitHubRepoInput(nextValue);
       if (parsed) {
-        if (parsed.branch) setBranchInput(parsed.branch);
-        if (parsed.subpath) setSubpathInput(parsed.subpath);
+        setBranchInput(parsed.branch ?? '');
+        setSubpathInput(parsed.subpath ?? '');
       }
     }
   };
@@ -98,8 +112,8 @@ export function GitHubRepoModal({
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     const target = parseGitHubRepoInput(repoInput, {
-      branch: branchInput || undefined,
-      subpath: subpathInput || undefined,
+      branch: branchInput,
+      subpath: subpathInput,
     });
 
     if (!target) {
@@ -153,29 +167,7 @@ export function GitHubRepoModal({
   };
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      onClose();
-      return;
-    }
-
-    if (event.key === 'Tab' && dialogRef.current) {
-      const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
-        'input:not([disabled]), button:not([disabled]):not([tabindex="-1"])',
-      );
-      if (focusables.length === 0) return;
-
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    }
+    trapModalTabKey(event, dialogRef.current);
   };
 
   const inputClass = cn(
@@ -209,11 +201,12 @@ export function GitHubRepoModal({
     >
       <div
         ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="github-repo-modal-title"
         className={cn(
-          'flex w-full max-w-lg flex-col overflow-hidden rounded-xl border shadow-2xl',
+          'flex w-full max-w-lg flex-col overflow-hidden rounded-xl border shadow-2xl focus:outline-none',
           isLight
             ? 'border-neutral-200 bg-white text-neutral-900'
             : 'border-neutral-800 bg-[#141414] text-neutral-100',
@@ -377,7 +370,6 @@ export function GitHubRepoModal({
               </p>
             </div>
 
-            {/* Breadcrumb navigation */}
             <div
               className={cn(
                 'mb-2 flex flex-wrap items-center gap-1 text-xs font-mono',
@@ -423,7 +415,6 @@ export function GitHubRepoModal({
               })}
             </div>
 
-            {/* Subfolder list */}
             <div
               className={cn(
                 'custom-scrollbar max-h-[min(280px,42vh)] overflow-y-auto rounded-lg border p-1.5',
@@ -497,6 +488,9 @@ export function GitHubRepoModal({
                 onClick={() => {
                   setInspection(null);
                   setCurrentSubpath('');
+                  setBranchInput('');
+                  setSubpathInput('');
+                  setInlineError(null);
                 }}
                 className={cn(secondaryButtonClass, 'inline-flex items-center gap-1.5')}
               >

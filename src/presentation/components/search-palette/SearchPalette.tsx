@@ -5,6 +5,7 @@ import { useSyntaxTheme } from '../../../application/useSyntaxTheme';
 import { MIN_CODE_QUERY_LENGTH } from '../../../domain/search/searchEngine';
 import type { SearchTab } from '../../../domain/types';
 import { cn } from '../../theme/cn';
+import { trapModalTabKey } from '../../theme/modalFocus';
 import { SearchResultRow } from './SearchResultRow';
 
 interface SearchPaletteProps {
@@ -56,6 +57,19 @@ export function SearchPalette({ controller }: SearchPaletteProps) {
     input.select();
   }, [isOpen, openNonce]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    function handleWindowKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        close();
+      }
+    }
+
+    window.addEventListener('keydown', handleWindowKeyDown);
+    return () => window.removeEventListener('keydown', handleWindowKeyDown);
+  }, [close, isOpen]);
+
   if (!isOpen) return null;
 
   const sectionsWithOffsets = response.sections.reduce<
@@ -71,16 +85,8 @@ export function SearchPalette({ controller }: SearchPaletteProps) {
     response.flatItems.length > 0 ? toOptionDomId(activeIndex) : undefined;
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      close();
-      return;
-    }
-
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      // Keep combobox input focused so pressing Enter always activates the
-      // visibly highlighted result row.
       if (document.activeElement !== inputRef.current) {
         inputRef.current?.focus();
       }
@@ -100,25 +106,7 @@ export function SearchPalette({ controller }: SearchPaletteProps) {
       return;
     }
 
-    // Strict modal Tab trap across interactive controls (result rows use
-    // tabIndex={-1} so Tab never walks through or escapes via option buttons).
-    if (event.key === 'Tab' && dialogRef.current) {
-      const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
-        'input:not([disabled]), button:not([disabled]):not([tabindex="-1"])',
-      );
-      if (focusables.length === 0) return;
-
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    }
+    trapModalTabKey(event, dialogRef.current);
   };
 
   const handleTabKeyDown = (event: React.KeyboardEvent, tabIndex: number) => {
@@ -281,6 +269,12 @@ export function SearchPalette({ controller }: SearchPaletteProps) {
               {activeTab === 'code' && query.trim().length < MIN_CODE_QUERY_LENGTH ? (
                 <p className={isLight ? 'text-neutral-600' : 'text-neutral-300'}>
                   Type at least {MIN_CODE_QUERY_LENGTH} characters to search code lines.
+                </p>
+              ) : query.trim().length === 0 ? (
+                <p className={isLight ? 'text-neutral-600' : 'text-neutral-300'}>
+                  {activeTab === 'symbols'
+                    ? 'No symbols found in this workspace.'
+                    : 'No files in this workspace.'}
                 </p>
               ) : (
                 <div className="space-y-1">
