@@ -4,7 +4,7 @@ import { SyntaxThemeContext, type PrismTheme } from '../../application/syntaxThe
 import type { ThemeMode } from '../../domain/types';
 import { GRAPH_THEME_COLORS } from '../theme/graphTheme';
 
-const THEME_STORAGE_KEY = 'code-map:theme';
+const THEME_STORAGE_KEY = 'code-canvas:theme';
 
 const SYNTAX_THEME_STYLES: Record<ThemeMode, PrismTheme> = {
   dark: vscDarkPlus,

@@ -138,7 +138,7 @@ async function fetchDefaultBranch(
   repo: string,
   signal?: AbortSignal,
 ): Promise<string> {
-  const cacheKey = `code-map:gh-meta:${owner.toLowerCase()}/${repo.toLowerCase()}`;
+  const cacheKey = `code-canvas:gh-meta:${owner.toLowerCase()}/${repo.toLowerCase()}`;
   const cached = readSessionCache<{ defaultBranch: string }>(cacheKey);
   if (cached?.defaultBranch) {
     return cached.defaultBranch;
@@ -210,7 +210,7 @@ async function fetchRecursiveTree(
   hasExplicitBranch: boolean,
   signal?: AbortSignal,
 ): Promise<{ tree: GitHubTreeEntry[]; truncated: boolean }> {
-  const cacheKey = `code-map:gh-tree:${owner.toLowerCase()}/${repo.toLowerCase()}@${branch}`;
+  const cacheKey = `code-canvas:gh-tree:${owner.toLowerCase()}/${repo.toLowerCase()}@${branch}`;
   const cached = readSessionCache<{ tree: GitHubTreeEntry[]; truncated: boolean }>(cacheKey);
   if (cached) {
     return cached;

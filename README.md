@@ -1,4 +1,4 @@
-# Code Canvas (code-map)
+# Code Canvas
 
 Code Canvas is a client-only web application that visualizes a local folder or public GitHub repository as an interactive dependency graph. Each node displays the full syntax-highlighted source code of one file, and each edge connects an import line to the matching export line in another file.
 
@@ -24,7 +24,7 @@ Local folders are read directly in the browser without uploading files to any se
 1. Clone the repository:
    ```bash
    git clone <repository-url>
-   cd code-map
+   cd code-canvas
    ```
 2. Install dependencies:
    ```bash
@@ -52,13 +52,13 @@ Local folders are read directly in the browser without uploading files to any se
 
 ## Available scripts
 
-| Command | Action |
-|---|---|
-| `npm run dev` | Start the Vite development server. |
-| `npm test` | Run Vitest unit tests. |
-| `npm run lint` | Run ESLint across the codebase. |
-| `npm run build` | Type-check with TypeScript and build the production bundle (`dist/`). |
-| `npm run preview` | Preview the production build locally. |
+| Command           | Action                                                                |
+| ----------------- | --------------------------------------------------------------------- |
+| `npm run dev`     | Start the Vite development server.                                    |
+| `npm test`        | Run Vitest unit tests.                                                |
+| `npm run lint`    | Run ESLint across the codebase.                                       |
+| `npm run build`   | Type-check with TypeScript and build the production bundle (`dist/`). |
+| `npm run preview` | Preview the production build locally.                                 |
 
 ## Deploying on Vercel
 
