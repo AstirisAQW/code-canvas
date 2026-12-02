@@ -1,3 +1,4 @@
+import { stripCommentsPreservingLines } from '../graph/importParser';
 import type { FileNodeData, IndexedSymbol, SymbolKind } from '../types';
 
 const JS_TS_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx']);
@@ -24,60 +25,17 @@ function isFunctionLikeInitializer(rhs: string): boolean {
   );
 }
 
-function stripBlockCommentsForTracking(line: string, inBlockComment: boolean): {
-  cleaned: string;
-  inBlockComment: boolean;
-} {
-  let result = '';
-  let index = 0;
-  let inside = inBlockComment;
-
-  while (index < line.length) {
-    if (inside) {
-      const endIndex = line.indexOf('*/', index);
-      if (endIndex === -1) {
-        return { cleaned: result, inBlockComment: true };
-      }
-      inside = false;
-      index = endIndex + 2;
-    } else {
-      const lineCommentIndex = line.indexOf('//', index);
-      const blockStartIndex = line.indexOf('/*', index);
-
-      if (lineCommentIndex !== -1 && (blockStartIndex === -1 || lineCommentIndex < blockStartIndex)) {
-        result += line.slice(index, lineCommentIndex);
-        return { cleaned: result, inBlockComment: false };
-      }
-
-      if (blockStartIndex !== -1) {
-        result += line.slice(index, blockStartIndex);
-        inside = true;
-        index = blockStartIndex + 2;
-      } else {
-        result += line.slice(index);
-        return { cleaned: result, inBlockComment: false };
-      }
-    }
-  }
-
-  return { cleaned: result, inBlockComment: inside };
-}
-
 function extractJsTsSymbols(file: FileNodeData, isJsx: boolean): IndexedSymbol[] {
   const symbols: IndexedSymbol[] = [];
-  const lines = file.content.split('\n');
-  let inBlockComment = false;
+  const rawLines = file.content.split('\n');
+  const cleanedLines = stripCommentsPreservingLines(file.content).split('\n');
 
-  for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-    const rawLine = lines[lineIndex];
-    const { cleaned, inBlockComment: nextBlockComment } = stripBlockCommentsForTracking(
-      rawLine,
-      inBlockComment,
-    );
-    inBlockComment = nextBlockComment;
+  for (let lineIndex = 0; lineIndex < rawLines.length; lineIndex++) {
+    const rawLine = rawLines[lineIndex];
+    const cleaned = cleanedLines[lineIndex] ?? '';
 
-    // Top-level declarations start at column 0 (no leading indentation).
-    if (!cleaned || /^\s/.test(cleaned)) continue;
+    const isTopLevelDeclaration = Boolean(cleaned) && !/^\s/.test(cleaned);
+    if (!isTopLevelDeclaration) continue;
     const trimmed = cleaned.trim();
     if (!trimmed) continue;
 
@@ -270,11 +228,6 @@ function extractCssSymbols(file: FileNodeData): IndexedSymbol[] {
   return symbols;
 }
 
-/**
- * Extracts navigable top-level symbols from a workspace file without requiring
- * an external AST parser: JS/TS declarations & React components, Markdown
- * headings, and top-level CSS selectors.
- */
 export function extractSymbols(file: FileNodeData): IndexedSymbol[] {
   const extension = getExtension(file.name);
 

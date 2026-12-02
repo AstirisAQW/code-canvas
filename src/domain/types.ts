@@ -63,7 +63,6 @@ export interface IndexedSymbol {
   kind: SymbolKind;
   filePath: string;
   fileName: string;
-  /** Zero-based line index inside the file. */
   line: number;
   exported: boolean;
   preview: string;
@@ -78,10 +77,8 @@ export interface FileSearchResult {
   fileName: string;
   directory: string;
   isHidden: boolean;
-  isRecent?: boolean;
   score: number;
   nameMatchIndices: number[];
-  pathMatchIndices: number[];
 }
 
 export interface SymbolSearchResult {
@@ -89,14 +86,12 @@ export interface SymbolSearchResult {
   id: string;
   filePath: string;
   fileName: string;
-  /** Zero-based line index. */
   line: number;
   symbolName: string;
   symbolKind: SymbolKind;
   exported: boolean;
   preview: string;
   isHidden: boolean;
-  isRecent?: boolean;
   score: number;
   matchIndices: number[];
 }
@@ -106,7 +101,6 @@ export interface CodeSearchResult {
   id: string;
   filePath: string;
   fileName: string;
-  /** Zero-based line index. */
   line: number;
   lineText: string;
   isHidden: boolean;
@@ -150,7 +144,6 @@ export interface RecentJump {
 
 export interface FocusRequest {
   path: string;
-  /** Zero-based line index to scroll/zoom directly to, if jumping to a symbol or code match. */
   line?: number;
   nonce: number;
 }

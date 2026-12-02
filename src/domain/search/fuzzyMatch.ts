@@ -38,12 +38,21 @@ function greedyFuzzyMatch(query: string, target: string): MatchResult | null {
   return { score, indices };
 }
 
-/**
- * Ranked fuzzy subsequence matcher preferring exact matches, prefix matches,
- * camelCase/path boundaries, and contiguous runs. Uses dynamic programming on
- * typical identifier/path lengths so boundary alignments beat accidental early
- * single-character hits.
- */
+const MAX_DP_QUERY_LENGTH = 32;
+const MAX_DP_TARGET_LENGTH = 256;
+const CONTIGUOUS_RUN_BONUS = 30;
+const GAP_PENALTY = 2;
+
+function isSubsequence(needle: string, haystack: string): boolean {
+  let needleIndex = 0;
+  for (let haystackIndex = 0; haystackIndex < haystack.length && needleIndex < needle.length; haystackIndex++) {
+    if (haystack[haystackIndex] === needle[needleIndex]) {
+      needleIndex += 1;
+    }
+  }
+  return needleIndex === needle.length;
+}
+
 export function fuzzyMatch(query: string, target: string): MatchResult | null {
   const trimmed = query.trim();
   if (!trimmed || !target) return null;
@@ -55,15 +64,9 @@ export function fuzzyMatch(query: string, target: string): MatchResult | null {
   const qLower = trimmed.toLowerCase();
   const tLower = target.toLowerCase();
 
-  // Quick subsequence pre-check to reject non-matches in O(tLen).
-  let scanQ = 0;
-  for (let scanT = 0; scanT < tLen && scanQ < qLen; scanT++) {
-    if (tLower[scanT] === qLower[scanQ]) scanQ += 1;
-  }
-  if (scanQ < qLen) return null;
+  if (!isSubsequence(qLower, tLower)) return null;
 
-  // Guard DP table size for unusually long strings.
-  if (qLen > 32 || tLen > 256) {
+  if (qLen > MAX_DP_QUERY_LENGTH || tLen > MAX_DP_TARGET_LENGTH) {
     return greedyFuzzyMatch(trimmed, target);
   }
 
@@ -86,9 +89,8 @@ export function fuzzyMatch(query: string, target: string): MatchResult | null {
     let bestPrevIndex = -1;
 
     for (let t = q; t < tLen; t++) {
-      // Track best non-consecutive predecessor (shifted by gap penalty).
       const candidatePrev = dp[q - 1][t - 1];
-      const shiftedBest = bestPrevScore - 2;
+      const shiftedBest = bestPrevScore - GAP_PENALTY;
       if (candidatePrev !== NEG_INF && candidatePrev > shiftedBest) {
         bestPrevScore = candidatePrev;
         bestPrevIndex = t - 1;
@@ -102,16 +104,14 @@ export function fuzzyMatch(query: string, target: string): MatchResult | null {
       if (isBoundary(target, t)) baseBonus += 40;
       if (target[t] === trimmed[q]) baseBonus += 4;
 
-      // Option 1: continue a contiguous run from t - 1.
       let bestScore = NEG_INF;
       let chosenPrev = -1;
 
       if (dp[q - 1][t - 1] !== NEG_INF) {
-        bestScore = dp[q - 1][t - 1] + baseBonus + 30;
+        bestScore = dp[q - 1][t - 1] + baseBonus + CONTIGUOUS_RUN_BONUS;
         chosenPrev = t - 1;
       }
 
-      // Option 2: jump from best earlier match with gap penalty.
       if (bestPrevIndex !== -1 && bestPrevIndex !== t - 1) {
         const jumpScore = bestPrevScore + baseBonus;
         if (jumpScore > bestScore) {
@@ -154,16 +154,17 @@ export function fuzzyMatch(query: string, target: string): MatchResult | null {
   return { score: finalScore, indices };
 }
 
-/**
- * Case-insensitive substring matcher used for full-text code lines, where
- * fuzzy subsequence matching would create excessive false positives.
- */
-export function substringMatch(query: string, target: string): MatchResult | null {
-  const trimmed = query.trim();
+export function substringMatch(
+  query: string,
+  target: string,
+  preLoweredQuery?: string,
+  preLoweredTarget?: string,
+): MatchResult | null {
+  const trimmed = preLoweredQuery !== undefined ? query : query.trim();
   if (!trimmed || !target) return null;
 
-  const qLower = trimmed.toLowerCase();
-  const tLower = target.toLowerCase();
+  const qLower = preLoweredQuery ?? trimmed.toLowerCase();
+  const tLower = preLoweredTarget ?? target.toLowerCase();
   const matchStart = tLower.indexOf(qLower);
   if (matchStart === -1) return null;
 

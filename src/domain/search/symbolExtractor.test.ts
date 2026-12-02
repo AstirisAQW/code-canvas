@@ -66,6 +66,71 @@ describe('extractSymbols', () => {
     expect(symbols.map((s) => [s.name, s.kind, s.line])).toEqual([['fetchData', 'function', 4]]);
   });
 
+  it('does not treat /* inside string literals as a block comment start', () => {
+    const file: FileNodeData = {
+      name: 'routes.ts',
+      path: '/src/routes.ts',
+      language: 'typescript',
+      content: [
+        "export const MATCH_ALL = '/api/*';",
+        'export function handleRequest() { return MATCH_ALL; }',
+      ].join('\n'),
+    };
+
+    const symbols = extractSymbols(file);
+    expect(symbols.map((s) => [s.name, s.kind, s.line])).toEqual([
+      ['MATCH_ALL', 'const', 0],
+      ['handleRequest', 'function', 1],
+    ]);
+  });
+
+  it('ignores JSX contractions and fake declarations inside backtick template literals', () => {
+    const file: FileNodeData = {
+      name: 'Fixture.tsx',
+      path: '/src/Fixture.tsx',
+      language: 'tsx',
+      content: [
+        'export function Notice() {',
+        "  return <p>Don't close this panel</p>;",
+        '}',
+        '// export function CommentedOut() {}',
+        'export const SAMPLE = `',
+        'export function FakeTemplateSymbol() {}',
+        '`;',
+        'export function RealAfterTemplate() {}',
+      ].join('\n'),
+    };
+
+    const symbols = extractSymbols(file);
+    expect(symbols.map((s) => [s.name, s.kind, s.line])).toEqual([
+      ['Notice', 'component', 0],
+      ['SAMPLE', 'const', 4],
+      ['RealAfterTemplate', 'component', 7],
+    ]);
+  });
+
+  it('skips regex literals containing backticks or /* without hiding later symbols', () => {
+    const file: FileNodeData = {
+      name: 'matcher.tsx',
+      path: '/src/matcher.tsx',
+      language: 'tsx',
+      content: [
+        'export function parseFence(line: string) {',
+        '  const a = line.match(/^(`{3,}|~{3,})/);',
+        '  const b = line.match(/\\/\\*/);',
+        '  return <span>{a?.[0]}</span><span>{b?.[0]}</span>;',
+        '}',
+        'export function extractSymbols() { return []; }',
+      ].join('\n'),
+    };
+
+    const symbols = extractSymbols(file);
+    expect(symbols.map((s) => [s.name, s.kind, s.line])).toEqual([
+      ['parseFence', 'function', 0],
+      ['extractSymbols', 'function', 5],
+    ]);
+  });
+
   it('extracts Markdown headings while ignoring hashes inside fenced code blocks', () => {
     const file: FileNodeData = {
       name: 'GUIDE.md',

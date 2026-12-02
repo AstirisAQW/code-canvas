@@ -16,7 +16,8 @@ import { extractSymbols } from './symbolExtractor';
 export interface IndexedFileEntry {
   file: FileNodeData;
   directory: string;
-  lines: string[];
+  trimmedLines: string[];
+  lowerTrimmedLines: string[];
 }
 
 export interface SearchIndex {
@@ -51,10 +52,6 @@ function getDirectory(filePath: string): string {
   return filePath.slice(0, lastSlash);
 }
 
-/**
- * Precomputes the searchable index (normalized file metadata, split lines, and
- * extracted symbols) once per loaded workspace so keystroke queries stay fast.
- */
 export function buildSearchIndex(files: FileNodeData[]): SearchIndex {
   const sortedFiles = [...files].sort((left, right) => left.path.localeCompare(right.path));
   const indexedFiles: IndexedFileEntry[] = [];
@@ -62,10 +59,12 @@ export function buildSearchIndex(files: FileNodeData[]): SearchIndex {
   const symbols: IndexedSymbol[] = [];
 
   for (const file of sortedFiles) {
+    const trimmedLines = file.content.split('\n').map((line) => line.trim());
     const entry: IndexedFileEntry = {
       file,
       directory: getDirectory(file.path),
-      lines: file.content.split('\n'),
+      trimmedLines,
+      lowerTrimmedLines: trimmedLines.map((line) => line.toLowerCase()),
     };
     indexedFiles.push(entry);
     fileByPath.set(file.path, entry);
@@ -95,9 +94,8 @@ function toRecentResult(
       symbolName: recent.label,
       symbolKind: recent.symbolKind ?? 'function',
       exported: recent.exported ?? false,
-      preview: recent.preview ?? entry.lines[recent.line]?.trim() ?? '',
+      preview: recent.preview ?? entry.trimmedLines[recent.line] ?? '',
       isHidden,
-      isRecent: true,
       score: 0,
       matchIndices: [],
     };
@@ -110,7 +108,7 @@ function toRecentResult(
       filePath: recent.filePath,
       fileName: recent.fileName,
       line: recent.line,
-      lineText: entry.lines[recent.line]?.trim() ?? recent.label,
+      lineText: entry.trimmedLines[recent.line] ?? recent.label,
       isHidden,
       score: 0,
       matchIndices: [],
@@ -124,10 +122,8 @@ function toRecentResult(
     fileName: recent.fileName,
     directory: entry.directory,
     isHidden,
-    isRecent: true,
     score: 0,
     nameMatchIndices: [],
-    pathMatchIndices: [],
   };
 }
 
@@ -164,7 +160,6 @@ function buildEmptyQueryResponse(
         isHidden: hiddenPaths.has(entry.file.path),
         score: 0,
         nameMatchIndices: [],
-        pathMatchIndices: [],
       }));
 
     if (fileItems.length > 0) {
@@ -186,7 +181,6 @@ function buildEmptyQueryResponse(
       isHidden: hiddenPaths.has(entry.file.path),
       score: 0,
       nameMatchIndices: [],
-      pathMatchIndices: [],
     }));
     if (fileItems.length > 0) {
       sections.push({
@@ -248,8 +242,8 @@ function searchFiles(
     const pathMatch = fuzzyMatch(query, entry.file.path);
     if (!nameMatch && !pathMatch) continue;
 
-    // Prioritize matches in the filename itself over deeper directory matches.
-    const nameScore = nameMatch ? nameMatch.score + 120 : -Infinity;
+    const FILENAME_MATCH_PRIORITY_BONUS = 120;
+    const nameScore = nameMatch ? nameMatch.score + FILENAME_MATCH_PRIORITY_BONUS : -Infinity;
     const pathScore = pathMatch ? pathMatch.score : -Infinity;
     const score = Math.max(nameScore, pathScore);
 
@@ -262,7 +256,6 @@ function searchFiles(
       isHidden: hiddenPaths.has(entry.file.path),
       score,
       nameMatchIndices: nameMatch?.indices ?? [],
-      pathMatchIndices: pathMatch?.indices ?? [],
     });
   }
 
@@ -313,17 +306,22 @@ function searchCode(
   perFileLimit: number,
 ): { items: CodeSearchResult[]; totalMatches: number } {
   const collected: CodeSearchResult[] = [];
+  const lowerQuery = query.toLowerCase();
   let totalMatches = 0;
 
   for (const entry of index.files) {
     let fileHits = 0;
 
-    for (let lineIndex = 0; lineIndex < entry.lines.length; lineIndex++) {
-      const rawLine = entry.lines[lineIndex];
-      const trimmedLine = rawLine.trim();
+    for (let lineIndex = 0; lineIndex < entry.trimmedLines.length; lineIndex++) {
+      const trimmedLine = entry.trimmedLines[lineIndex];
       if (!trimmedLine) continue;
 
-      const match = substringMatch(query, trimmedLine);
+      const match = substringMatch(
+        query,
+        trimmedLine,
+        lowerQuery,
+        entry.lowerTrimmedLines[lineIndex],
+      );
       if (!match) continue;
 
       totalMatches += 1;
@@ -354,11 +352,6 @@ function searchCode(
   return { items: collected, totalMatches };
 }
 
-/**
- * Runs a unified workspace search across files, extracted symbols, and code
- * lines, enforcing section caps and per-file deduplication while reporting
- * accurate counts and overflow hints for switching to focused tabs.
- */
 export function executeSearch(index: SearchIndex, options: SearchQueryOptions): SearchResponse {
   const trimmed = options.query.trim();
   if (!trimmed) {
