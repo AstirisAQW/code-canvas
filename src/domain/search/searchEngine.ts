@@ -221,11 +221,13 @@ function buildEmptyQueryResponse(
     }
   }
 
+  const validRecentCount = recentJumps.filter((item) => index.fileByPath.has(item.filePath)).length;
+
   return {
     sections,
     flatItems: sections.flatMap((section) => section.items),
     counts: {
-      all: index.files.length + index.symbols.length,
+      all: index.files.length + Math.min(validRecentCount, RECENT_LIMIT),
       files: index.files.length,
       symbols: index.symbols.length,
       code: 0,

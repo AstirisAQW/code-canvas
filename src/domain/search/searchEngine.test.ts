@@ -60,6 +60,7 @@ describe('searchEngine', () => {
 
     expect(response.sections.map((s) => s.id)).toEqual(['recent', 'files']);
     expect(response.sections[0].items[0].kind).toBe('symbol');
+    expect(response.counts.all).toBe(3);
     expect(response.sections[1].items.find((i) => i.filePath === '/src/App.tsx')?.isHidden).toBe(
       true,
     );
