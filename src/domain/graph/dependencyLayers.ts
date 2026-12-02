@@ -1,11 +1,29 @@
 import type { DependencyEdge, FileNodeData } from '../types';
 
-/**
- * Assigns each file to a column ("layer") based on the import graph rather than
- * a fixed row width. A file that isn't imported by anything else in the
- * workspace starts at layer 0; every file it imports is pushed to at least one
- * layer to the right.
- */
+function selectNextCycleSeed(
+  files: FileNodeData[],
+  visited: Set<string>,
+  inDegree: Map<string, number>,
+  layer: Map<string, number>,
+): string | null {
+  let bestPath: string | null = null;
+  let bestInDegree = Infinity;
+  let bestLayer = -1;
+
+  for (const file of files) {
+    if (visited.has(file.path)) continue;
+    const deg = inDegree.get(file.path) ?? 0;
+    const currentLayer = layer.get(file.path) ?? 0;
+    if (deg < bestInDegree || (deg === bestInDegree && currentLayer > bestLayer)) {
+      bestPath = file.path;
+      bestInDegree = deg;
+      bestLayer = currentLayer;
+    }
+  }
+
+  return bestPath;
+}
+
 export function computeDependencyLayers(
   files: FileNodeData[],
   edges: DependencyEdge[],
@@ -32,31 +50,32 @@ export function computeDependencyLayers(
   const visited = new Set<string>();
   let head = 0;
 
-  while (head < queue.length) {
-    const current = queue[head++];
-    visited.add(current);
-    const currentLayer = layer.get(current) ?? 0;
+  const drainQueue = () => {
+    while (head < queue.length) {
+      const current = queue[head++];
+      if (visited.has(current)) continue;
+      visited.add(current);
+      const currentLayer = layer.get(current) ?? 0;
 
-    for (const next of adjacency.get(current) ?? []) {
-      layer.set(next, Math.max(layer.get(next) ?? 0, currentLayer + 1));
-      const remaining = (inDegree.get(next) ?? 0) - 1;
-      inDegree.set(next, remaining);
-      if (remaining <= 0 && !visited.has(next)) {
-        queue.push(next);
+      for (const next of adjacency.get(current) ?? []) {
+        if (visited.has(next)) continue;
+        layer.set(next, Math.max(layer.get(next) ?? 0, currentLayer + 1));
+        const remaining = (inDegree.get(next) ?? 0) - 1;
+        inDegree.set(next, remaining);
+        if (remaining <= 0) {
+          queue.push(next);
+        }
       }
     }
-  }
+  };
 
-  // Files left over are part of an import cycle. Give each a layer based on
-  // whichever neighbour already has one, so cycles don't collapse to layer 0.
-  for (const file of files) {
-    if (visited.has(file.path)) continue;
-    const neighbourLayers = (adjacency.get(file.path) ?? [])
-      .map((target) => layer.get(target) ?? 0)
-      .filter((value) => value > 0);
-    if (neighbourLayers.length > 0) {
-      layer.set(file.path, Math.max(...neighbourLayers));
-    }
+  drainQueue();
+
+  while (visited.size < files.length) {
+    const seedPath = selectNextCycleSeed(files, visited, inDegree, layer);
+    if (!seedPath) break;
+    queue.push(seedPath);
+    drainQueue();
   }
 
   return layer;

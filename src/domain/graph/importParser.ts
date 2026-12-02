@@ -5,7 +5,7 @@ function resolvePath(currentPath: string, importPath: string): string {
   currentParts.pop();
 
   for (const part of importPath.split('/')) {
-    if (part === '.') continue;
+    if (part === '' || part === '.') continue;
     if (part === '..') currentParts.pop();
     else currentParts.push(part);
   }
@@ -18,38 +18,166 @@ function buildFilePathIndex(files: FileNodeData[]): Map<string, FileNodeData> {
 
   for (const file of files) {
     index.set(file.path, file);
-
-    const pathWithoutExtension = file.path.replace(/\.[^/.]+$/, '');
-    if (!index.has(pathWithoutExtension)) {
-      index.set(pathWithoutExtension, file);
-    }
   }
 
   return index;
 }
 
+const TS_ESM_JS_EXTENSION_PATTERN = /\.(?:js|jsx|mjs|cjs)$/i;
+const IMPORT_FROM_PATTERN =
+  /(?:^|[;\n])[ \t]*import\s+(?:type\s+)?([^;'"`]+?)\s+from\s+['"]([^'"]+)['"]/g;
+const SIDE_EFFECT_IMPORT_PATTERN = /(?:^|[;\n])[ \t]*import\s+['"]([^'"]+)['"]/g;
+const BARREL_REEXPORT_PATTERN =
+  /(?:^|[;\n])[ \t]*export\s+(?:type\s+)?(\*(?:\s+as\s+[A-Za-z_$][\w$]*)?|\{[^}]*\})\s+from\s+['"]([^'"]+)['"]/g;
+
 function findTargetFile(
   pathIndex: Map<string, FileNodeData>,
   resolvedPath: string,
 ): FileNodeData | undefined {
-  return (
+  const direct =
     pathIndex.get(resolvedPath) ??
     pathIndex.get(`${resolvedPath}.ts`) ??
     pathIndex.get(`${resolvedPath}.tsx`) ??
     pathIndex.get(`${resolvedPath}.js`) ??
     pathIndex.get(`${resolvedPath}.jsx`) ??
+    pathIndex.get(`${resolvedPath}.json`) ??
     pathIndex.get(`${resolvedPath}/index.ts`) ??
     pathIndex.get(`${resolvedPath}/index.tsx`) ??
     pathIndex.get(`${resolvedPath}/index.js`) ??
-    pathIndex.get(`${resolvedPath}/index.jsx`)
-  );
+    pathIndex.get(`${resolvedPath}/index.jsx`);
+  if (direct) return direct;
+
+  if (TS_ESM_JS_EXTENSION_PATTERN.test(resolvedPath)) {
+    const stem = resolvedPath.replace(TS_ESM_JS_EXTENSION_PATTERN, '');
+    return (
+      pathIndex.get(`${stem}.ts`) ??
+      pathIndex.get(`${stem}.tsx`) ??
+      pathIndex.get(`${stem}.js`) ??
+      pathIndex.get(`${stem}.jsx`)
+    );
+  }
+
+  return undefined;
 }
 
-/**
- * Replaces JS/TS line and block comments with spaces while preserving newlines
- * so character offsets map back to exact zero-based line numbers.
- */
-function stripCommentsPreservingLines(source: string): string {
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  'return',
+  'case',
+  'throw',
+  'in',
+  'of',
+  'typeof',
+  'void',
+  'delete',
+  'yield',
+  'await',
+  'new',
+  'else',
+  'do',
+]);
+
+function canStartRegexLiteral(source: string, slashIndex: number): boolean {
+  let cursor = slashIndex - 1;
+  while (cursor >= 0 && (source[cursor] === ' ' || source[cursor] === '\t' || source[cursor] === '\r')) {
+    cursor -= 1;
+  }
+  if (cursor < 0 || source[cursor] === '\n') return true;
+
+  const prev = source[cursor];
+  if ('([,{;=!:?&|+-*%^~'.includes(prev)) return true;
+
+  if (/[A-Za-z0-9_$]/.test(prev)) {
+    let start = cursor;
+    while (start > 0 && /[A-Za-z0-9_$]/.test(source[start - 1])) {
+      start -= 1;
+    }
+    return REGEX_PRECEDING_KEYWORDS.has(source.slice(start, cursor + 1));
+  }
+
+  return false;
+}
+
+function findRegexLiteralEnd(source: string, slashIndex: number): number {
+  let cursor = slashIndex + 1;
+  let inCharClass = false;
+
+  while (cursor < source.length) {
+    const ch = source[cursor];
+    if (ch === '\n') return -1;
+    if (ch === '\\') {
+      cursor += 2;
+      continue;
+    }
+    if (ch === '[') {
+      inCharClass = true;
+      cursor += 1;
+      continue;
+    }
+    if (ch === ']' && inCharClass) {
+      inCharClass = false;
+      cursor += 1;
+      continue;
+    }
+    if (ch === '/' && !inCharClass) {
+      return cursor;
+    }
+    cursor += 1;
+  }
+
+  return -1;
+}
+
+function consumeSingleLineQuote(
+  source: string,
+  startIndex: number,
+  quote: string,
+): { chunk: string; nextIndex: number } {
+  let chunk = quote;
+  let index = startIndex + 1;
+
+  while (index < source.length) {
+    const cur = source[index];
+    if (cur === '\n') break;
+    chunk += cur;
+    index += 1;
+    if (cur === '\\' && index < source.length) {
+      chunk += source[index];
+      index += 1;
+      continue;
+    }
+    if (cur === quote) break;
+  }
+
+  return { chunk, nextIndex: index };
+}
+
+function blankTemplateLiteral(
+  source: string,
+  startIndex: number,
+): { chunk: string; nextIndex: number } {
+  let chunk = '`';
+  let index = startIndex + 1;
+
+  while (index < source.length) {
+    const cur = source[index];
+    index += 1;
+    if (cur === '\\' && index < source.length) {
+      const escaped = source[index];
+      chunk += escaped === '\n' ? '\n' : '  ';
+      index += 1;
+      continue;
+    }
+    if (cur === '`') {
+      chunk += '`';
+      break;
+    }
+    chunk += cur === '\n' ? '\n' : ' ';
+  }
+
+  return { chunk, nextIndex: index };
+}
+
+export function stripCommentsPreservingLines(source: string): string {
   let result = '';
   let index = 0;
 
@@ -57,22 +185,17 @@ function stripCommentsPreservingLines(source: string): string {
     const ch = source[index];
     const next = source[index + 1];
 
-    // Preserve string literals so `//` or `/*` inside strings stay intact.
-    if (ch === "'" || ch === '"' || ch === '`') {
-      const quote = ch;
-      result += ch;
-      index += 1;
-      while (index < source.length) {
-        const cur = source[index];
-        result += cur;
-        index += 1;
-        if (cur === '\\' && index < source.length) {
-          result += source[index];
-          index += 1;
-          continue;
-        }
-        if (cur === quote) break;
-      }
+    if (ch === "'" || ch === '"') {
+      const quoted = consumeSingleLineQuote(source, index, ch);
+      result += quoted.chunk;
+      index = quoted.nextIndex;
+      continue;
+    }
+
+    if (ch === '`') {
+      const template = blankTemplateLiteral(source, index);
+      result += template.chunk;
+      index = template.nextIndex;
       continue;
     }
 
@@ -97,6 +220,15 @@ function stripCommentsPreservingLines(source: string): string {
         index += 1;
       }
       continue;
+    }
+
+    if (ch === '/' && canStartRegexLiteral(source, index)) {
+      const regexEnd = findRegexLiteralEnd(source, index);
+      if (regexEnd !== -1) {
+        result += source.slice(index, regexEnd + 1);
+        index = regexEnd + 1;
+        continue;
+      }
     }
 
     result += ch;
@@ -164,33 +296,42 @@ function extractClauseBindings(clause: string): {
   return { hasDefault, namedSymbols };
 }
 
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function compileSymbolExportMatchers(symbols: string[]): RegExp[] {
+  const matchers: RegExp[] = [];
+  for (const symbol of symbols) {
+    const escaped = escapeRegex(symbol);
+    matchers.push(
+      new RegExp(
+        `\\bexport\\s+(?:(?:async\\s+)?function\\s*\\*?|(?:abstract\\s+)?class|const|let|var|(?:const\\s+)?enum|type|interface)\\s+${escaped}(?![\\w$])`,
+      ),
+      new RegExp(`\\bexport\\s+(?:type\\s+)?\\{[^}]*(?<![\\w$])${escaped}(?![\\w$])`),
+    );
+  }
+  return matchers;
+}
+
+const DEFAULT_EXPORT_PATTERN = /\bexport\s+default\b/;
+
 function findExportLineIndex(
-  targetFile: FileNodeData,
+  targetLines: string[],
   hasDefault: boolean,
   namedSymbols: string[],
 ): number {
   if (!hasDefault && namedSymbols.length === 0) return 0;
 
-  const targetLines = targetFile.content.split('\n');
+  const symbolMatchers = compileSymbolExportMatchers(namedSymbols);
   for (let lineIndex = 0; lineIndex < targetLines.length; lineIndex++) {
     const line = targetLines[lineIndex];
-    const isDefault = hasDefault && line.includes('export default');
-    const hasNamedExport = namedSymbols.some(
-      (symbol) =>
-        line.includes(`export const ${symbol}`) ||
-        line.includes(`export let ${symbol}`) ||
-        line.includes(`export var ${symbol}`) ||
-        line.includes(`export function ${symbol}`) ||
-        line.includes(`export async function ${symbol}`) ||
-        line.includes(`export class ${symbol}`) ||
-        line.includes(`export abstract class ${symbol}`) ||
-        line.includes(`export enum ${symbol}`) ||
-        line.includes(`export { ${symbol}`) ||
-        line.includes(`export type ${symbol}`) ||
-        line.includes(`export interface ${symbol}`),
-    );
+    if (!line.includes('export')) continue;
 
-    if (isDefault || hasNamedExport) {
+    if (hasDefault && DEFAULT_EXPORT_PATTERN.test(line)) {
+      return lineIndex;
+    }
+    if (symbolMatchers.some((pattern) => pattern.test(line))) {
       return lineIndex;
     }
   }
@@ -205,8 +346,7 @@ interface ParsedImportReference {
   namedSymbols: string[];
 }
 
-function extractImportReferences(content: string): ParsedImportReference[] {
-  const stripped = stripCommentsPreservingLines(content);
+function extractImportReferences(stripped: string): ParsedImportReference[] {
   const lineStarts = buildLineStarts(stripped);
   const references: ParsedImportReference[] = [];
   const seen = new Set<string>();
@@ -227,27 +367,19 @@ function extractImportReferences(content: string): ParsedImportReference[] {
     });
   };
 
-  // Multi-line or single-line `import ... from '...'` statements.
-  const importFromRegex =
-    /(?:^|[;\n])[ \t]*import\s+(?:type\s+)?([\s\S]*?)\s+from\s+['"]([^'"]+)['"]/g;
-  for (const match of stripped.matchAll(importFromRegex)) {
+  for (const match of stripped.matchAll(IMPORT_FROM_PATTERN)) {
     const fullIndex = match.index ?? 0;
     const keywordOffset = stripped.indexOf('import', fullIndex);
     pushRef(keywordOffset, match[2], match[1]);
   }
 
-  // Side-effect imports like `import './index.css';`.
-  const sideEffectRegex = /(?:^|[;\n])[ \t]*import\s+['"]([^'"]+)['"]/g;
-  for (const match of stripped.matchAll(sideEffectRegex)) {
+  for (const match of stripped.matchAll(SIDE_EFFECT_IMPORT_PATTERN)) {
     const fullIndex = match.index ?? 0;
     const keywordOffset = stripped.indexOf('import', fullIndex);
     pushRef(keywordOffset, match[1], '');
   }
 
-  // Barrel re-exports like `export { Foo } from './Foo'` and `export * from './bar'`.
-  const reExportRegex =
-    /(?:^|[;\n])[ \t]*export\s+(?:type\s+)?(\*(?:\s+as\s+[A-Za-z_$][\w$]*)?|\{[\s\S]*?\})\s+from\s+['"]([^'"]+)['"]/g;
-  for (const match of stripped.matchAll(reExportRegex)) {
+  for (const match of stripped.matchAll(BARREL_REEXPORT_PATTERN)) {
     const fullIndex = match.index ?? 0;
     const keywordOffset = stripped.indexOf('export', fullIndex);
     pushRef(keywordOffset, match[2], match[1]);
@@ -257,12 +389,6 @@ function extractImportReferences(content: string): ParsedImportReference[] {
   return references;
 }
 
-/**
- * Scans every file's source for relative ES imports (single-line, multi-line,
- * side-effect) and barrel re-exports, resolves each against the workspace's
- * files, and produces framework-agnostic dependency edges plus per-file line
- * handle maps.
- */
 export function parseDependencies(files: FileNodeData[]): {
   edges: DependencyEdge[];
   nodeConnections: Record<string, NodeConnections>;
@@ -270,13 +396,18 @@ export function parseDependencies(files: FileNodeData[]): {
   const edges: DependencyEdge[] = [];
   const nodeConnections: Record<string, NodeConnections> = {};
   const pathIndex = buildFilePathIndex(files);
+  const strippedContentByPath = new Map<string, string>();
+  const strippedLinesByPath = new Map<string, string[]>();
 
   for (const file of files) {
     nodeConnections[file.path] = { imports: [], exports: [] };
+    const stripped = stripCommentsPreservingLines(file.content);
+    strippedContentByPath.set(file.path, stripped);
+    strippedLinesByPath.set(file.path, stripped.split('\n'));
   }
 
   for (const file of files) {
-    const references = extractImportReferences(file.content);
+    const references = extractImportReferences(strippedContentByPath.get(file.path) ?? '');
 
     for (const ref of references) {
       if (!ref.specifier.startsWith('.')) continue;
@@ -284,7 +415,8 @@ export function parseDependencies(files: FileNodeData[]): {
       const targetFile = findTargetFile(pathIndex, resolvePath(file.path, ref.specifier));
       if (!targetFile || targetFile.path === file.path) continue;
 
-      const targetLineIndex = findExportLineIndex(targetFile, ref.hasDefault, ref.namedSymbols);
+      const targetLines = strippedLinesByPath.get(targetFile.path) ?? [];
+      const targetLineIndex = findExportLineIndex(targetLines, ref.hasDefault, ref.namedSymbols);
 
       if (!nodeConnections[file.path].imports.includes(ref.lineIndex)) {
         nodeConnections[file.path].imports.push(ref.lineIndex);
