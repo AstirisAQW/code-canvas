@@ -20,15 +20,14 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     name: 'App.tsx',
     path: '/src/App.tsx',
     language: 'typescript',
-    content: `import { useState } from 'react';
-import { Header } from './components/Header';
+    content: `import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { MainContent } from './components/MainContent';
 import { useAuth } from './hooks/useAuth';
 
 export default function App() {
   const { user } = useAuth();
-  
+
   return (
     <div className="layout">
       <Header user={user} />
@@ -45,14 +44,26 @@ export default function App() {
     path: '/src/components/Header.tsx',
     language: 'typescript',
     content: `import { UserProfile } from './UserProfile';
+import type { User } from '../api/auth';
 
-export function Header({ user }: { user: any }) {
+export function Header({ user }: { user: User | null }) {
   return (
     <header className="header">
       <h1>My App</h1>
       <UserProfile user={user} />
     </header>
   );
+}`,
+  },
+  {
+    name: 'UserProfile.tsx',
+    path: '/src/components/UserProfile.tsx',
+    language: 'typescript',
+    content: `import type { User } from '../api/auth';
+
+export function UserProfile({ user }: { user: User | null }) {
+  if (!user) return <span>Guest</span>;
+  return <span className="user-badge">{user.name}</span>;
 }`,
   },
   {
@@ -66,6 +77,22 @@ export function Sidebar() {
     <aside className="sidebar">
       <NavLinks />
     </aside>
+  );
+}`,
+  },
+  {
+    name: 'NavLinks.tsx',
+    path: '/src/components/NavLinks.tsx',
+    language: 'typescript',
+    content: `const LINKS = ['Overview', 'Metrics', 'Settings'] as const;
+
+export function NavLinks() {
+  return (
+    <nav className="nav-links">
+      {LINKS.map((label) => (
+        <a key={label} href="#">{label}</a>
+      ))}
+    </nav>
   );
 }`,
   },
@@ -85,19 +112,30 @@ export function MainContent() {
 }`,
   },
   {
+    name: 'DataViewer.tsx',
+    path: '/src/components/DataViewer.tsx',
+    language: 'typescript',
+    content: `import { useAuth } from '../hooks/useAuth';
+
+export function DataViewer() {
+  const { user } = useAuth();
+  return <section>Signed in as {user?.name ?? 'Guest'}</section>;
+}`,
+  },
+  {
     name: 'useAuth.ts',
     path: '/src/hooks/useAuth.ts',
     language: 'typescript',
     content: `import { useState, useEffect } from 'react';
-import { fetchUser } from '../api/auth';
+import { fetchUser, type User } from '../api/auth';
 
 export function useAuth() {
-  const [user, setUser] = useState(null);
-  
+  const [user, setUser] = useState<User | null>(null);
+
   useEffect(() => {
     fetchUser().then(setUser);
   }, []);
-  
+
   return { user };
 }`,
   },
@@ -105,8 +143,13 @@ export function useAuth() {
     name: 'auth.ts',
     path: '/src/api/auth.ts',
     language: 'typescript',
-    content: `export async function fetchUser() {
-  return { id: 1, name: "Alice" };
+    content: `export interface User {
+  id: number;
+  name: string;
+}
+
+export async function fetchUser(): Promise<User> {
+  return { id: 1, name: 'Alice' };
 }`,
   },
   {

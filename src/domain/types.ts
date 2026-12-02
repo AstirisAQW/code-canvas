@@ -25,14 +25,24 @@ export interface WorkspaceTreeNode {
   isFile: boolean;
 }
 
-export type UiMode = 'dark' | 'light';
-
-export type SyntaxThemeName = 'dark' | 'light';
+export type ThemeMode = 'dark' | 'light';
 
 export interface LoadingProgress {
   phase: 'reading' | 'parsing' | 'layout';
   current: number;
   total: number;
+}
+
+export interface WorkspaceLoadSummary {
+  skippedLarge: number;
+  skippedUnsupported: number;
+  readErrors: number;
+}
+
+export interface WorkspaceError {
+  title: string;
+  message: string;
+  recoveryHint?: string;
 }
 
 export type SymbolKind =
@@ -140,12 +150,5 @@ export interface FocusRequest {
   path: string;
   /** Zero-based line index to scroll/zoom directly to, if jumping to a symbol or code match. */
   line?: number;
-  nonce: number;
-}
-
-export interface LineHighlight {
-  path: string;
-  /** Zero-based line index. */
-  line: number;
   nonce: number;
 }
