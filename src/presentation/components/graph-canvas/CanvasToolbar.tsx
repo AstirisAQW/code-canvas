@@ -2,6 +2,7 @@ import { Panel } from '@xyflow/react';
 import {
   ChevronsDownUp,
   ChevronsUpDown,
+  Focus,
   HelpCircle,
   LayoutGrid,
   Moon,
@@ -25,11 +26,13 @@ interface CanvasToolbarProps {
   hiddenCount: number;
   canSearch: boolean;
   areAllCollapsed: boolean;
+  hoverFocusEnabled: boolean;
   onToggleSidebar: () => void;
   onToggleLegend: () => void;
   onCloseLegend: () => void;
   onRelayout: () => void;
   onToggleCollapseAll: () => void;
+  onToggleHoverFocus: () => void;
   onOpenSearch: () => void;
   onShowAllHidden: () => void;
 }
@@ -44,11 +47,13 @@ export function CanvasToolbar({
   hiddenCount,
   canSearch,
   areAllCollapsed,
+  hoverFocusEnabled,
   onToggleSidebar,
   onToggleLegend,
   onCloseLegend,
   onRelayout,
   onToggleCollapseAll,
+  onToggleHoverFocus,
   onOpenSearch,
   onShowAllHidden,
 }: CanvasToolbarProps) {
@@ -67,6 +72,12 @@ export function CanvasToolbar({
   );
 
   const collapseLabel = areAllCollapsed ? 'Expand all file nodes' : 'Collapse all file nodes';
+  const hoverFocusLabel = hoverFocusEnabled
+    ? 'Disable focus on node hover'
+    : 'Enable focus on node hover';
+  const hoverFocusTitle = hoverFocusEnabled
+    ? 'Hover focus: On — click to trace on click only'
+    : 'Hover focus: Off — click to focus nodes on hover';
   const nextThemeLabel = isLight ? 'Switch to dark theme' : 'Switch to light theme';
 
   return (
@@ -146,6 +157,28 @@ export function CanvasToolbar({
                 <ChevronsDownUp className="h-4 w-4" aria-hidden="true" />
               )}
               <span className="hidden sm:inline">{areAllCollapsed ? 'Expand' : 'Collapse'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleHoverFocus}
+              aria-pressed={hoverFocusEnabled}
+              aria-label={hoverFocusLabel}
+              className={cn(
+                buttonClass,
+                hoverFocusEnabled
+                  ? isLight
+                    ? 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+                    : 'bg-blue-500/15 text-blue-300 hover:bg-blue-500/25'
+                  : isLight
+                    ? 'text-neutral-600'
+                    : 'text-neutral-400',
+              )}
+              style={{ borderColor: graphColors.controlsBorder }}
+              title={hoverFocusTitle}
+            >
+              <Focus className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Hover focus</span>
             </button>
           </div>
         )}
@@ -261,7 +294,8 @@ export function CanvasToolbar({
                 </li>
                 <li className={isLight ? 'text-neutral-600' : 'text-neutral-400'}>
                   Click a card to lock its trace, click a wire (or the bottom trace bar) to jump to
-                  connected files, or double-click a card header to collapse it.
+                  connected files, double-click a card header to collapse it, or toggle Hover focus
+                  in the toolbar for click-only tracing.
                 </li>
               </ul>
 

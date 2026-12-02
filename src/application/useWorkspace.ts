@@ -23,6 +23,17 @@ import type { PendingLayoutUpdate } from './useRelayoutOnMeasureChange';
 const LINE_HIGHLIGHT_DURATION_MS = 2800;
 const UNDO_BANNER_DURATION_MS = 7000;
 const MAX_JUMP_HISTORY = 25;
+const HOVER_FOCUS_STORAGE_KEY = 'code-map:hover-focus';
+
+function readInitialHoverFocus(): boolean {
+  try {
+    const stored = window.localStorage.getItem(HOVER_FOCUS_STORAGE_KEY);
+    if (stored === 'false') return false;
+  } catch {
+    // Ignore storage access errors in restricted contexts.
+  }
+  return true;
+}
 
 export interface UndoBanner {
   message: string;
@@ -86,6 +97,7 @@ export function useWorkspace() {
   const [hiddenPaths, setHiddenPaths] = useState<Set<string>>(new Set());
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+  const [hoverFocusEnabled, setHoverFocusEnabled] = useState<boolean>(readInitialHoverFocus);
   const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
   const [relayoutNonce, setRelayoutNonce] = useState(0);
   const [pendingLayoutUpdate, setPendingLayoutUpdate] = useState<PendingLayoutUpdate>(null);
@@ -781,6 +793,21 @@ export function useWorkspace() {
     setFocusRequest(null);
   }, []);
 
+  const toggleHoverFocus = useCallback(() => {
+    setHoverFocusEnabled((current) => {
+      const next = !current;
+      try {
+        window.localStorage.setItem(HOVER_FOCUS_STORAGE_KEY, String(next));
+      } catch {
+        // Ignore storage persistence errors.
+      }
+      if (!next) {
+        setHoveredNodeId(null);
+      }
+      return next;
+    });
+  }, []);
+
   const lastJumpBackName =
     jumpHistory.length > 0 ? jumpHistory[jumpHistory.length - 1].name : null;
 
@@ -802,6 +829,8 @@ export function useWorkspace() {
     selectedFilePath,
     hoveredNodeId,
     setHoveredNodeId,
+    hoverFocusEnabled,
+    toggleHoverFocus,
     areAllCollapsed,
     focusRequest,
     relayoutNonce,

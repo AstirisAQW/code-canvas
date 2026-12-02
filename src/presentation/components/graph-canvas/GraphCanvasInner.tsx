@@ -101,6 +101,8 @@ export interface GraphCanvasInnerProps {
   selectedFilePath: string | null;
   hoveredNodeId: string | null;
   onHoverNode: (nodeId: string | null) => void;
+  hoverFocusEnabled: boolean;
+  onToggleHoverFocus: () => void;
   onSelectionChange: (filePaths: string[]) => void;
   relayoutNonce: number;
   pendingLayoutUpdate: PendingLayoutUpdate;
@@ -157,6 +159,8 @@ export function GraphCanvasInner({
   selectedFilePath,
   hoveredNodeId,
   onHoverNode,
+  hoverFocusEnabled,
+  onToggleHoverFocus,
   onSelectionChange,
   relayoutNonce,
   pendingLayoutUpdate,
@@ -192,7 +196,7 @@ export function GraphCanvasInner({
     return () => window.cancelAnimationFrame(frameId);
   }, [fitView, reducedMotion, relayoutNonce]);
 
-  const activeFocusNodeId = selectedFilePath ?? hoveredNodeId;
+  const activeFocusNodeId = selectedFilePath ?? (hoverFocusEnabled ? hoveredNodeId : null);
   const { nodes: styledNodes, edges: styledEdges } = useMemo(
     () => applyGraphFocusStyling(nodes, edges, activeFocusNodeId, graphColors, reducedMotion),
     [activeFocusNodeId, edges, graphColors, nodes, reducedMotion],
@@ -275,8 +279,12 @@ export function GraphCanvasInner({
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onSelectionChange={handleSelectionChange}
-        onNodeMouseEnter={(_, node) => onHoverNode(node.id)}
-        onNodeMouseLeave={() => onHoverNode(null)}
+        onNodeMouseEnter={(_, node) => {
+          if (hoverFocusEnabled) onHoverNode(node.id);
+        }}
+        onNodeMouseLeave={() => {
+          if (hoverFocusEnabled) onHoverNode(null);
+        }}
         onEdgeClick={(_, edge) => {
           if (selectedFilePath === edge.target) {
             onJumpToLocation(edge.source, edge.data?.sourceLine);
@@ -330,11 +338,13 @@ export function GraphCanvasInner({
           hiddenCount={hiddenCount}
           canSearch={canSearch}
           areAllCollapsed={areAllCollapsed}
+          hoverFocusEnabled={hoverFocusEnabled}
           onToggleSidebar={onToggleSidebar}
           onToggleLegend={onToggleLegend}
           onCloseLegend={onCloseLegend}
           onRelayout={onRelayout}
           onToggleCollapseAll={onToggleCollapseAll}
+          onToggleHoverFocus={onToggleHoverFocus}
           onOpenSearch={onOpenSearch}
           onShowAllHidden={onShowAllHidden}
         />

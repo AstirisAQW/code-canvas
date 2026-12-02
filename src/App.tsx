@@ -274,6 +274,8 @@ function CodeCanvasApp() {
         selectedFilePath={workspace.selectedFilePath}
         hoveredNodeId={workspace.hoveredNodeId}
         onHoverNode={workspace.setHoveredNodeId}
+        hoverFocusEnabled={workspace.hoverFocusEnabled}
+        onToggleHoverFocus={workspace.toggleHoverFocus}
         onSelectionChange={workspace.handleGraphSelectionChange}
         relayoutNonce={workspace.relayoutNonce}
         pendingLayoutUpdate={workspace.pendingLayoutUpdate}
