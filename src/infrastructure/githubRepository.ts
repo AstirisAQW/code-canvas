@@ -14,6 +14,7 @@ import {
   MAX_FILE_SIZE_BYTES,
   READ_CONCURRENCY,
 } from '../domain/workspace/filePolicy';
+import { runWithConcurrency, throwIfAborted } from './concurrency';
 
 const GITHUB_API_BASE = 'https://api.github.com';
 const GITHUB_RAW_BASE = 'https://raw.githubusercontent.com';
@@ -42,7 +43,6 @@ export interface GitHubRepoInspection {
   owner: string;
   repo: string;
   branch: string;
-  defaultBranch: string;
   initialSubpath?: string;
   truncated: boolean;
   tree: GitHubTreeEntry[];
@@ -67,12 +67,6 @@ export interface DownloadGitHubFilesResult {
 interface CachedEntry<T> {
   cachedAt: number;
   value: T;
-}
-
-function throwIfAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) {
-    throw new DOMException('Loading cancelled by user.', 'AbortError');
-  }
 }
 
 function encodePathSegments(value: string): string {
@@ -102,7 +96,7 @@ function writeSessionCache<T>(key: string, value: T): void {
     const payload: CachedEntry<T> = { cachedAt: Date.now(), value };
     window.sessionStorage.setItem(key, JSON.stringify(payload));
   } catch {
-    // Ignore sessionStorage quota or privacy-mode errors.
+    return;
   }
 }
 
@@ -121,7 +115,7 @@ function isRateLimitResponse(response: Response): boolean {
   return false;
 }
 
-async function fetchGitHubJson<T>(url: string, signal?: AbortSignal): Promise<Response & { _json?: T }> {
+async function fetchGitHubJson(url: string, signal?: AbortSignal): Promise<Response> {
   throwIfAborted(signal);
   try {
     return await fetch(url, {
@@ -151,7 +145,7 @@ async function fetchDefaultBranch(
   }
 
   const url = `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
-  const response = await fetchGitHubJson<{ default_branch?: string }>(url, signal);
+  const response = await fetchGitHubJson(url, signal);
 
   if (isRateLimitResponse(response)) {
     throw new GitHubLoadError(
@@ -190,6 +184,25 @@ interface RawTreePayload {
   tree?: GitHubTreeEntry[];
 }
 
+function toCompactBlobTree(rawTree: GitHubTreeEntry[] | undefined): GitHubTreeEntry[] {
+  if (!Array.isArray(rawTree)) return [];
+  return rawTree
+    .filter((entry) => entry.type === 'blob')
+    .map((entry) => ({
+      path: entry.path,
+      type: 'blob',
+      size: entry.size,
+    }));
+}
+
+async function verifyRepositoryExists(
+  owner: string,
+  repo: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await fetchDefaultBranch(owner, repo, signal);
+}
+
 async function fetchRecursiveTree(
   owner: string,
   repo: string,
@@ -204,7 +217,7 @@ async function fetchRecursiveTree(
   }
 
   const url = `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodePathSegments(branch)}?recursive=1`;
-  const response = await fetchGitHubJson<RawTreePayload>(url, signal);
+  const response = await fetchGitHubJson(url, signal);
 
   if (isRateLimitResponse(response)) {
     throw new GitHubLoadError(
@@ -220,8 +233,7 @@ async function fetchRecursiveTree(
 
   if (response.status === 404) {
     if (hasExplicitBranch) {
-      // Distinguish a missing/private repo from a nonexistent branch name.
-      await fetchDefaultBranch(owner, repo, signal);
+      await verifyRepositoryExists(owner, repo, signal);
       throw new GitHubLoadError(
         'invalid_branch',
         `Branch "${branch}" was not found in "${owner}/${repo}".`,
@@ -242,7 +254,7 @@ async function fetchRecursiveTree(
 
   const payload = (await response.json()) as RawTreePayload;
   const result = {
-    tree: Array.isArray(payload.tree) ? payload.tree : [],
+    tree: toCompactBlobTree(payload.tree),
     truncated: Boolean(payload.truncated),
   };
 
@@ -250,10 +262,6 @@ async function fetchRecursiveTree(
   return result;
 }
 
-/**
- * Inspects a public GitHub repository's recursive file tree in 1–2 API calls
- * (cached in sessionStorage for 5 minutes) and applies Code Canvas's file policy.
- */
 export async function inspectGitHubRepository(
   target: GitHubRepoTarget,
   options: { signal?: AbortSignal } = {},
@@ -261,27 +269,46 @@ export async function inspectGitHubRepository(
   throwIfAborted(options.signal);
 
   const hasExplicitBranch = Boolean(target.branch);
-  const defaultBranch = hasExplicitBranch
-    ? target.branch!
-    : await fetchDefaultBranch(target.owner, target.repo, options.signal);
-  const branch = target.branch ?? defaultBranch;
+  let branch = target.branch ?? (await fetchDefaultBranch(target.owner, target.repo, options.signal));
+  let normalizedSubpath = normalizeGitHubSubpath(target.subpath);
 
-  const { tree, truncated } = await fetchRecursiveTree(
-    target.owner,
-    target.repo,
-    branch,
-    hasExplicitBranch,
-    options.signal,
-  );
+  let treeResult: { tree: GitHubTreeEntry[]; truncated: boolean } | null = null;
+  const maxSlashRetries = 3;
 
-  const normalizedSubpath = normalizeGitHubSubpath(target.subpath);
+  for (let attempt = 0; attempt <= maxSlashRetries; attempt++) {
+    try {
+      treeResult = await fetchRecursiveTree(
+        target.owner,
+        target.repo,
+        branch,
+        hasExplicitBranch,
+        options.signal,
+      );
+      break;
+    } catch (caughtError) {
+      const canFoldSubpath =
+        caughtError instanceof GitHubLoadError &&
+        caughtError.code === 'invalid_branch' &&
+        Boolean(normalizedSubpath) &&
+        attempt < maxSlashRetries;
+
+      if (!canFoldSubpath) {
+        throw caughtError;
+      }
+
+      const segments = normalizedSubpath!.split('/');
+      branch = `${branch}/${segments[0]}`;
+      normalizedSubpath = segments.length > 1 ? segments.slice(1).join('/') : undefined;
+    }
+  }
+
+  const { tree, truncated } = treeResult!;
   const { matched, summary } = filterGitHubTree(tree, normalizedSubpath);
 
   return {
     owner: target.owner,
     repo: target.repo,
     branch,
-    defaultBranch,
     initialSubpath: normalizedSubpath,
     truncated,
     tree,
@@ -290,31 +317,6 @@ export async function inspectGitHubRepository(
   };
 }
 
-async function runWithConcurrency<T>(
-  items: T[],
-  concurrency: number,
-  worker: (item: T) => Promise<void>,
-  signal?: AbortSignal,
-): Promise<void> {
-  let nextIndex = 0;
-
-  async function runWorker(): Promise<void> {
-    while (nextIndex < items.length) {
-      throwIfAborted(signal);
-      const index = nextIndex;
-      nextIndex += 1;
-      await worker(items[index]);
-    }
-  }
-
-  const workers = Array.from({ length: Math.min(concurrency, items.length) }, () => runWorker());
-  await Promise.all(workers);
-}
-
-/**
- * Downloads filtered repository files directly from `raw.githubusercontent.com`
- * (CORS-enabled and exempt from GitHub REST API rate limits).
- */
 export async function downloadGitHubFiles(
   inspection: GitHubRepoInspection,
   options: DownloadGitHubFilesOptions = {},
@@ -371,6 +373,13 @@ export async function downloadGitHubFiles(
     },
     options.signal,
   );
+
+  if (slice.length > 0 && files.length === 0 && summary.readErrors === slice.length) {
+    throw new GitHubLoadError(
+      'network',
+      'Could not download files from raw.githubusercontent.com. Check your connection or network restrictions.',
+    );
+  }
 
   files.sort((left, right) => left.path.localeCompare(right.path));
 

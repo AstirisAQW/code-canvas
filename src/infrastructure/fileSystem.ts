@@ -6,6 +6,7 @@ import {
   READ_CONCURRENCY,
   SKIP_DIRS,
 } from '../domain/workspace/filePolicy';
+import { runWithConcurrency, throwIfAborted } from './concurrency';
 
 export interface ReadDirectoryOptions {
   onProgress?: (current: number, total: number) => void;
@@ -15,12 +16,6 @@ export interface ReadDirectoryOptions {
 export interface ReadWorkspaceResult {
   files: FileNodeData[];
   summary: WorkspaceLoadSummary;
-}
-
-function throwIfAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) {
-    throw new DOMException('Loading cancelled by user.', 'AbortError');
-  }
 }
 
 async function collectFileEntries(
@@ -98,27 +93,6 @@ async function readFileEntry(
   }
 }
 
-async function runWithConcurrency<T>(
-  items: T[],
-  concurrency: number,
-  worker: (item: T, index: number) => Promise<void>,
-  signal?: AbortSignal,
-): Promise<void> {
-  let nextIndex = 0;
-
-  async function runWorker(): Promise<void> {
-    while (nextIndex < items.length) {
-      throwIfAborted(signal);
-      const currentIndex = nextIndex;
-      nextIndex += 1;
-      await worker(items[currentIndex], currentIndex);
-    }
-  }
-
-  const workers = Array.from({ length: Math.min(concurrency, items.length) }, () => runWorker());
-  await Promise.all(workers);
-}
-
 export async function readDirectory(
   dirHandle: FileSystemDirectoryHandle,
   options: ReadDirectoryOptions = {},
@@ -149,10 +123,6 @@ export async function readDirectory(
   return { files, summary };
 }
 
-/**
- * Fallback directory reader for browsers without `window.showDirectoryPicker`
- * (Firefox, Safari), reading files supplied by `<input type="file" webkitdirectory>`.
- */
 export async function readFileList(
   fileList: FileList,
   options: ReadDirectoryOptions = {},

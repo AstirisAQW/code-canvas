@@ -4,7 +4,7 @@ export const sampleFiles: FileNodeData[] = [
   {
     name: 'main.tsx',
     path: '/src/main.tsx',
-    language: 'typescript',
+    language: 'tsx',
     content: `import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
@@ -19,7 +19,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   {
     name: 'App.tsx',
     path: '/src/App.tsx',
-    language: 'typescript',
+    language: 'tsx',
     content: `import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { MainContent } from './components/MainContent';
@@ -42,7 +42,7 @@ export default function App() {
   {
     name: 'Header.tsx',
     path: '/src/components/Header.tsx',
-    language: 'typescript',
+    language: 'tsx',
     content: `import { UserProfile } from './UserProfile';
 import type { User } from '../api/auth';
 
@@ -58,7 +58,7 @@ export function Header({ user }: { user: User | null }) {
   {
     name: 'UserProfile.tsx',
     path: '/src/components/UserProfile.tsx',
-    language: 'typescript',
+    language: 'tsx',
     content: `import type { User } from '../api/auth';
 
 export function UserProfile({ user }: { user: User | null }) {
@@ -69,7 +69,7 @@ export function UserProfile({ user }: { user: User | null }) {
   {
     name: 'Sidebar.tsx',
     path: '/src/components/Sidebar.tsx',
-    language: 'typescript',
+    language: 'tsx',
     content: `import { NavLinks } from './NavLinks';
 
 export function Sidebar() {
@@ -83,7 +83,7 @@ export function Sidebar() {
   {
     name: 'NavLinks.tsx',
     path: '/src/components/NavLinks.tsx',
-    language: 'typescript',
+    language: 'tsx',
     content: `const LINKS = ['Overview', 'Metrics', 'Settings'] as const;
 
 export function NavLinks() {
@@ -99,7 +99,7 @@ export function NavLinks() {
   {
     name: 'MainContent.tsx',
     path: '/src/components/MainContent.tsx',
-    language: 'typescript',
+    language: 'tsx',
     content: `import { DataViewer } from './DataViewer';
 
 export function MainContent() {
@@ -114,7 +114,7 @@ export function MainContent() {
   {
     name: 'DataViewer.tsx',
     path: '/src/components/DataViewer.tsx',
-    language: 'typescript',
+    language: 'tsx',
     content: `import { useAuth } from '../hooks/useAuth';
 
 export function DataViewer() {
