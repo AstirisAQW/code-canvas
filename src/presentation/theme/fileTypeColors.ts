@@ -1,4 +1,4 @@
-const FILE_TYPE_COLORS: Record<string, string> = {
+const DARK_FILE_TYPE_COLORS: Record<string, string> = {
   '.ts': 'text-blue-400',
   '.tsx': 'text-blue-400',
   '.js': 'text-yellow-400',
@@ -9,9 +9,21 @@ const FILE_TYPE_COLORS: Record<string, string> = {
   '.md': 'text-purple-400',
 };
 
-export function getFileColor(name: string): string {
-  for (const [extension, colorClass] of Object.entries(FILE_TYPE_COLORS)) {
+const LIGHT_FILE_TYPE_COLORS: Record<string, string> = {
+  '.ts': 'text-blue-700',
+  '.tsx': 'text-blue-700',
+  '.js': 'text-amber-700',
+  '.jsx': 'text-amber-700',
+  '.css': 'text-sky-700',
+  '.html': 'text-orange-700',
+  '.json': 'text-emerald-700',
+  '.md': 'text-purple-700',
+};
+
+export function getFileColor(name: string, isLight = false): string {
+  const palette = isLight ? LIGHT_FILE_TYPE_COLORS : DARK_FILE_TYPE_COLORS;
+  for (const [extension, colorClass] of Object.entries(palette)) {
     if (name.endsWith(extension)) return colorClass;
   }
-  return 'text-neutral-400';
+  return isLight ? 'text-neutral-600' : 'text-neutral-400';
 }
