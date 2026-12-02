@@ -62,6 +62,18 @@ describe('githubUrl domain', () => {
       branch: 'v5',
       subpath: 'src/vanilla',
     });
+
+    expect(
+      parseGitHubRepoInput('https://github.com/pmndrs/zustand/tree/main/src', {
+        branch: '',
+        subpath: '',
+      }),
+    ).toEqual({
+      owner: 'pmndrs',
+      repo: 'zustand',
+      branch: undefined,
+      subpath: undefined,
+    });
   });
 
   it('rejects non-GitHub hosts, malformed inputs, and path traversal', () => {
@@ -69,6 +81,7 @@ describe('githubUrl domain', () => {
     expect(parseGitHubRepoInput('just-one-segment')).toBeNull();
     expect(parseGitHubRepoInput('a/b/c')).toBeNull();
     expect(parseGitHubRepoInput('')).toBeNull();
+    expect(parseGitHubRepoInput('pmndrs/zustand', { branch: '../../etc' })).toBeNull();
     expect(
       parseGitHubRepoInput('pmndrs/zustand', { subpath: '../secrets' }),
     ).toEqual({
@@ -77,6 +90,8 @@ describe('githubUrl domain', () => {
       branch: undefined,
       subpath: undefined,
     });
+    expect(parseGitHubRepoInput('pmndrs/zustand', { branch: '../../evil' })).toBeNull();
+    expect(parseGitHubQueryParams('?repo=pmndrs/zustand&branch=../main')).toBeNull();
   });
 
   it('round-trips shareable query params and formats display names', () => {

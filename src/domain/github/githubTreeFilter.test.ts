@@ -30,7 +30,7 @@ describe('githubTreeFilter domain', () => {
     ]);
     expect(summary).toEqual({
       skippedLarge: 1,
-      skippedUnsupported: 3, // package.json, README.md, assets/logo.png
+      skippedUnsupported: 3,
       readErrors: 0,
     });
   });

@@ -16,7 +16,7 @@ function safeDecodeSegment(segment: string): string {
   }
 }
 
-export function normalizeGitHubSubpath(raw?: string): string | undefined {
+function normalizeSafePathSegments(raw?: string): string | undefined {
   if (!raw) return undefined;
   const cleaned = raw.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
   if (!cleaned) return undefined;
@@ -29,6 +29,17 @@ export function normalizeGitHubSubpath(raw?: string): string | undefined {
   return segments.join('/');
 }
 
+export function normalizeGitHubSubpath(raw?: string): string | undefined {
+  return normalizeSafePathSegments(raw);
+}
+
+export function normalizeGitHubBranch(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || /\s/.test(trimmed)) return undefined;
+  return normalizeSafePathSegments(trimmed);
+}
+
 function isValidOwnerAndRepo(owner: string, repo: string): boolean {
   if (!OWNER_PATTERN.test(owner)) return false;
   if (!REPO_PATTERN.test(repo)) return false;
@@ -36,11 +47,6 @@ function isValidOwnerAndRepo(owner: string, repo: string): boolean {
   return true;
 }
 
-/**
- * Parses a GitHub shorthand (`owner/repo`) or full URL (`https://github.com/owner/repo`,
- * optional `.git`, optional `/tree/<branch>/<subpath>` or `/blob/<branch>/<file>`) into
- * a normalized target. Explicit `overrides` take precedence over URL-derived branch/subpath.
- */
 export function parseGitHubRepoInput(
   rawInput: string,
   overrides?: { branch?: string; subpath?: string },
@@ -99,18 +105,20 @@ export function parseGitHubRepoInput(
     return null;
   }
 
-  const branch = overrides?.branch?.trim() || urlBranch || undefined;
+  const rawBranch =
+    overrides?.branch !== undefined ? overrides.branch.trim() || undefined : urlBranch;
+  if (rawBranch && !normalizeGitHubBranch(rawBranch)) {
+    return null;
+  }
+  const branch = normalizeGitHubBranch(rawBranch);
   const subpath =
-    overrides?.subpath !== undefined && overrides.subpath.trim().length > 0
+    overrides?.subpath !== undefined
       ? normalizeGitHubSubpath(overrides.subpath)
       : normalizeGitHubSubpath(urlSubpath);
 
   return { owner, repo, branch, subpath };
 }
 
-/**
- * Parses shareable query parameters such as `?repo=owner/repo&branch=main&path=src`.
- */
 export function parseGitHubQueryParams(search: string): GitHubRepoTarget | null {
   const params = new URLSearchParams(search);
   const repoParam = params.get('repo')?.trim();
@@ -121,10 +129,6 @@ export function parseGitHubQueryParams(search: string): GitHubRepoTarget | null 
   return parseGitHubRepoInput(repoParam, { branch: branchParam, subpath: pathParam });
 }
 
-/**
- * Formats a clean, human-readable query string (`?repo=owner/repo&branch=...&path=...`)
- * preserving `/` in `repo` and `path` so copied URLs remain readable.
- */
 export function buildGitHubQueryString(target: GitHubRepoTarget): string {
   const encodePath = (value: string) =>
     value

@@ -21,10 +21,6 @@ export const SKIP_DIRS = new Set([
   '.turbo',
 ]);
 
-// Exact filenames that are project machinery rather than source code. These
-// would otherwise pass the ALLOWED_EXTENSIONS check (e.g. package.json is
-// .json, vite.config.ts is .ts) and clutter the graph, so they're excluded
-// by name regardless of extension.
 export const EXCLUDED_FILES = new Set([
   'eslint.config.js',
   'index.html',
@@ -41,11 +37,14 @@ export const MAX_FILE_SIZE_BYTES = 512 * 1024;
 export const READ_CONCURRENCY = 8;
 
 export function getLanguageForExtension(extension: string): string {
-  if (extension === '.ts' || extension === '.tsx') return 'typescript';
-  if (extension === '.css') return 'css';
-  if (extension === '.html') return 'html';
-  if (extension === '.json') return 'json';
-  if (extension === '.md') return 'markdown';
+  const lower = extension.toLowerCase();
+  if (lower === '.tsx') return 'tsx';
+  if (lower === '.ts') return 'typescript';
+  if (lower === '.jsx') return 'jsx';
+  if (lower === '.css') return 'css';
+  if (lower === '.html') return 'html';
+  if (lower === '.json') return 'json';
+  if (lower === '.md') return 'markdown';
   return 'javascript';
 }
 
@@ -54,6 +53,6 @@ export function isAllowedFile(name: string): boolean {
 
   const dotIndex = name.lastIndexOf('.');
   if (dotIndex === -1) return false;
-  const extension = name.slice(dotIndex);
+  const extension = name.slice(dotIndex).toLowerCase();
   return ALLOWED_EXTENSIONS.includes(extension as (typeof ALLOWED_EXTENSIONS)[number]);
 }

@@ -11,9 +11,7 @@ export interface GitHubTreeEntry {
 }
 
 export interface FilteredGitHubFile {
-  /** Exact path inside the GitHub repository (no leading slash). */
   repoPath: string;
-  /** Workspace-normalized path relative to the selected root (leading slash). */
   workspacePath: string;
   name: string;
   size: number;
@@ -78,10 +76,6 @@ export function filterGitHubTree(
   return { matched, summary };
 }
 
-/**
- * Aggregates supported file counts per immediate child directory under `currentSubpath`
- * so users can drill into large monorepos in memory without extra GitHub API calls.
- */
 export function summarizeSubfolders(
   entries: GitHubTreeEntry[],
   currentSubpath?: string,
