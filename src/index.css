@@ -1,17 +1,101 @@
 @import "tailwindcss";
 
+@theme {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+}
+
+::selection {
+  background-color: rgba(59, 130, 246, 0.28);
+}
+
 .custom-scrollbar::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
+
 .custom-scrollbar::-webkit-scrollbar-track {
   background: transparent;
 }
+
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background-color: #333;
+  background-color: #3a3a3a;
   border-radius: 4px;
 }
+
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background-color: #555;
+  background-color: #525252;
 }
 
+[data-theme='light'] .custom-scrollbar::-webkit-scrollbar-thumb {
+  background-color: #d4d4d8;
+}
+
+[data-theme='light'] .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: #a1a1aa;
+}
+
+/* Harmonize stock React Flow Controls with CanvasToolbar chrome. */
+.react-flow__controls {
+  border-radius: 0.5rem;
+  overflow: hidden;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+}
+
+.react-flow__controls-button {
+  background-color: #171717 !important;
+  border-bottom-color: #2a2a2a !important;
+  fill: #d4d4d4 !important;
+  color: #d4d4d4 !important;
+  width: 34px !important;
+  height: 34px !important;
+}
+
+.react-flow__controls-button:hover {
+  background-color: #262626 !important;
+}
+
+[data-theme='light'] .react-flow__controls {
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+}
+
+[data-theme='light'] .react-flow__controls-button {
+  background-color: #ffffff !important;
+  border-bottom-color: #d4d4d8 !important;
+  fill: #3f3f46 !important;
+  color: #3f3f46 !important;
+}
+
+[data-theme='light'] .react-flow__controls-button:hover {
+  background-color: #f4f4f5 !important;
+}
+
+/* Keep React Flow's attribution link legible at >=11px without removing it. */
+.react-flow__attribution {
+  font-size: 11px !important;
+}
+
+.react-flow__node:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+  border-radius: 0.75rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
