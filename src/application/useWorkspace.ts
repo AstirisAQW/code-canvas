@@ -1,14 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEdgesState, useNodesState } from '@xyflow/react';
+import { LARGE_REPO_THRESHOLD } from '../domain/github/githubTreeFilter';
+import { buildGitHubQueryString, type GitHubRepoTarget } from '../domain/github/githubUrl';
 import type {
   FileNodeData,
   FocusRequest,
   LoadingProgress,
   WorkspaceError,
   WorkspaceLoadSummary,
+  WorkspaceSource,
 } from '../domain/types';
 import { isParentOf } from '../domain/workspace/workspaceTree';
 import { readDirectory, readFileList } from '../infrastructure/fileSystem';
+import {
+  downloadGitHubFiles,
+  GitHubLoadError,
+  inspectGitHubRepository,
+  type GitHubRepoInspection,
+} from '../infrastructure/githubRepository';
 import {
   buildFlowGraph,
   relayoutByMeasuredSize,
@@ -23,17 +32,6 @@ import type { PendingLayoutUpdate } from './useRelayoutOnMeasureChange';
 const LINE_HIGHLIGHT_DURATION_MS = 2800;
 const UNDO_BANNER_DURATION_MS = 7000;
 const MAX_JUMP_HISTORY = 25;
-const HOVER_FOCUS_STORAGE_KEY = 'code-map:hover-focus';
-
-function readInitialHoverFocus(): boolean {
-  try {
-    const stored = window.localStorage.getItem(HOVER_FOCUS_STORAGE_KEY);
-    if (stored === 'false') return false;
-  } catch {
-    // Ignore storage access errors in restricted contexts.
-  }
-  return true;
-}
 
 export interface UndoBanner {
   message: string;
@@ -81,11 +79,93 @@ function formatWorkspaceError(caughtError: unknown): WorkspaceError {
   };
 }
 
+function syncUrlWithGitHubTarget(target: GitHubRepoTarget | null): void {
+  try {
+    const url = new URL(window.location.href);
+    if (target) {
+      const query = buildGitHubQueryString(target);
+      window.history.replaceState(null, '', `${url.pathname}${query}${url.hash}`);
+    } else if (
+      url.searchParams.has('repo') ||
+      url.searchParams.has('branch') ||
+      url.searchParams.has('path')
+    ) {
+      url.searchParams.delete('repo');
+      url.searchParams.delete('branch');
+      url.searchParams.delete('path');
+      const remaining = url.searchParams.toString();
+      window.history.replaceState(
+        null,
+        '',
+        `${url.pathname}${remaining ? `?${remaining}` : ''}${url.hash}`,
+      );
+    }
+  } catch {
+    // Ignore history API errors in restricted environments.
+  }
+}
+
+function formatGitHubError(caughtError: unknown): WorkspaceError {
+  if (caughtError instanceof GitHubLoadError) {
+    if (caughtError.code === 'not_found') {
+      return {
+        title: 'Repository not found',
+        message: caughtError.message,
+        recoveryHint: 'Double-check the owner/repo spelling and ensure the repository is public.',
+      };
+    }
+    if (caughtError.code === 'rate_limited') {
+      const resetNote = caughtError.resetAt
+        ? ` Rate limit resets around ${new Date(caughtError.resetAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`
+        : '';
+      return {
+        title: 'GitHub rate limit reached',
+        message: `Unauthenticated GitHub API requests are limited to 60 per hour.${resetNote}`,
+        recoveryHint: 'Wait for the limit to reset, or open a local folder instead.',
+      };
+    }
+    if (caughtError.code === 'invalid_branch') {
+      return {
+        title: 'Branch not found',
+        message: caughtError.message,
+        recoveryHint: 'Leave the branch field blank to use the repository default branch.',
+      };
+    }
+    if (caughtError.code === 'empty_repo') {
+      return {
+        title: 'Repository is empty',
+        message: caughtError.message,
+        recoveryHint: 'Choose a public repository that contains source files.',
+      };
+    }
+    return {
+      title: 'Could not reach GitHub',
+      message: caughtError.message,
+      recoveryHint: 'Check your network connection and try again.',
+    };
+  }
+
+  return {
+    title: 'Could not load GitHub repository',
+    message: 'An unexpected error prevented reading files from GitHub.',
+    recoveryHint: 'Try again or open a local folder instead.',
+  };
+}
+
+export type InspectGitHubOutcome =
+  | { status: 'ready'; inspection: GitHubRepoInspection }
+  | { status: 'needs_narrowing'; inspection: GitHubRepoInspection }
+  | { status: 'error'; error: WorkspaceError }
+  | { status: 'cancelled' };
+
 export function useWorkspace() {
   const [nodes, setNodes, onNodesChange] = useNodesState<FileFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<DependencyFlowEdge>([]);
   const [files, setFiles] = useState<FileNodeData[]>([]);
   const [directoryName, setDirectoryName] = useState<string | null>(null);
+  const [workspaceSource, setWorkspaceSource] = useState<WorkspaceSource | null>(null);
+  const [loadingSource, setLoadingSource] = useState<WorkspaceSource | null>(null);
+  const [activeGitHubTarget, setActiveGitHubTarget] = useState<GitHubRepoTarget | null>(null);
   const [workspaceId, setWorkspaceId] = useState(0);
   const [loading, setLoading] = useState(false);
   const [loadingProgress, setLoadingProgress] = useState<LoadingProgress | null>(null);
@@ -96,8 +176,6 @@ export function useWorkspace() {
   const [undoBanner, setUndoBanner] = useState<UndoBanner | null>(null);
   const [hiddenPaths, setHiddenPaths] = useState<Set<string>>(new Set());
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
-  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
-  const [hoverFocusEnabled, setHoverFocusEnabled] = useState<boolean>(readInitialHoverFocus);
   const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
   const [relayoutNonce, setRelayoutNonce] = useState(0);
   const [pendingLayoutUpdate, setPendingLayoutUpdate] = useState<PendingLayoutUpdate>(null);
@@ -284,6 +362,8 @@ export function useWorkspace() {
       nextFiles: FileNodeData[],
       name: string,
       summary: WorkspaceLoadSummary | null = null,
+      source: WorkspaceSource = 'local',
+      githubTarget: GitHubRepoTarget | null = null,
     ) => {
       clearLineHighlight();
       clearUndoBanner();
@@ -301,13 +381,15 @@ export function useWorkspace() {
 
       setFiles(nextFiles);
       setDirectoryName(name);
+      setWorkspaceSource(source);
+      setActiveGitHubTarget(githubTarget);
+      syncUrlWithGitHubTarget(githubTarget);
       setLoadSummary(summary);
       setAutoCollapsedNotice(graph.autoCollapsed);
       setNoEdgesNotice(nextFiles.length > 1 && graph.edges.length === 0);
       setWorkspaceId((current) => current + 1);
       setHiddenPaths(new Set());
       setSelectedFilePath(null);
-      setHoveredNodeId(null);
       setFocusRequest(null);
       setJumpHistory([]);
       setPendingLayoutUpdate(null);
@@ -318,12 +400,14 @@ export function useWorkspace() {
   );
 
   const loadSampleData = useCallback(async (): Promise<number> => {
+    setLoadingSource('sample');
     setLoading(true);
     try {
-      await loadFiles(sampleFiles, 'Sample Project', null);
+      await loadFiles(sampleFiles, 'Sample Project', null, 'sample', null);
       return sampleFiles.length;
     } finally {
       setLoading(false);
+      setLoadingSource(null);
       setLoadingProgress(null);
     }
   }, [loadFiles]);
@@ -346,6 +430,7 @@ export function useWorkspace() {
     try {
       const dirHandle = await window.showDirectoryPicker();
       setError(null);
+      setLoadingSource('local');
       setLoading(true);
       setLoadingProgress({ phase: 'reading', current: 0, total: 0 });
 
@@ -356,7 +441,7 @@ export function useWorkspace() {
         },
       });
 
-      await loadFiles(loadedFiles, dirHandle.name, summary);
+      await loadFiles(loadedFiles, dirHandle.name, summary, 'local', null);
       return { status: 'opened', fileCount: loadedFiles.length };
     } catch (caughtError) {
       if (isAbortError(caughtError)) {
@@ -369,6 +454,7 @@ export function useWorkspace() {
         loadAbortRef.current = null;
       }
       setLoading(false);
+      setLoadingSource(null);
       setLoadingProgress(null);
     }
   }, [loadFiles, supportsDirectoryPicker]);
@@ -383,6 +469,7 @@ export function useWorkspace() {
 
       try {
         setError(null);
+        setLoadingSource('local');
         setLoading(true);
         setLoadingProgress({ phase: 'reading', current: 0, total: fileList.length });
 
@@ -393,7 +480,7 @@ export function useWorkspace() {
           },
         });
 
-        await loadFiles(loadedFiles, name, summary);
+        await loadFiles(loadedFiles, name, summary, 'local', null);
         return loadedFiles.length;
       } catch (caughtError) {
         if (!isAbortError(caughtError)) {
@@ -405,6 +492,85 @@ export function useWorkspace() {
           loadAbortRef.current = null;
         }
         setLoading(false);
+        setLoadingSource(null);
+        setLoadingProgress(null);
+      }
+    },
+    [loadFiles],
+  );
+
+  const inspectGitHubRepo = useCallback(
+    async (
+      target: GitHubRepoTarget,
+      options: { showGlobalError?: boolean } = {},
+    ): Promise<InspectGitHubOutcome> => {
+      const controller = new AbortController();
+      loadAbortRef.current?.abort();
+      loadAbortRef.current = controller;
+
+      try {
+        const inspection = await inspectGitHubRepository(target, { signal: controller.signal });
+        if (inspection.matched.length > LARGE_REPO_THRESHOLD || inspection.truncated) {
+          return { status: 'needs_narrowing', inspection };
+        }
+        return { status: 'ready', inspection };
+      } catch (caughtError) {
+        if (isAbortError(caughtError)) {
+          return { status: 'cancelled' };
+        }
+        const formatted = formatGitHubError(caughtError);
+        if (options.showGlobalError) {
+          setError(formatted);
+        }
+        return { status: 'error', error: formatted };
+      } finally {
+        if (loadAbortRef.current === controller) {
+          loadAbortRef.current = null;
+        }
+      }
+    },
+    [],
+  );
+
+  const downloadGitHubRepo = useCallback(
+    async (
+      inspection: GitHubRepoInspection,
+      options: { subpath?: string; maxFiles?: number } = {},
+    ): Promise<{ status: 'opened'; fileCount: number } | { status: 'cancelled' }> => {
+      const controller = new AbortController();
+      loadAbortRef.current?.abort();
+      loadAbortRef.current = controller;
+
+      try {
+        setError(null);
+        setLoadingSource('github');
+        setLoading(true);
+        setLoadingProgress({ phase: 'reading', current: 0, total: 0 });
+
+        const { files: loadedFiles, summary, displayName, resolvedTarget } =
+          await downloadGitHubFiles(inspection, {
+            subpath: options.subpath,
+            maxFiles: options.maxFiles,
+            signal: controller.signal,
+            onProgress: (current, total) => {
+              setLoadingProgress({ phase: 'reading', current, total });
+            },
+          });
+
+        await loadFiles(loadedFiles, displayName, summary, 'github', resolvedTarget);
+        return { status: 'opened', fileCount: loadedFiles.length };
+      } catch (caughtError) {
+        if (isAbortError(caughtError)) {
+          return { status: 'cancelled' };
+        }
+        setError(formatGitHubError(caughtError));
+        return { status: 'cancelled' };
+      } finally {
+        if (loadAbortRef.current === controller) {
+          loadAbortRef.current = null;
+        }
+        setLoading(false);
+        setLoadingSource(null);
         setLoadingProgress(null);
       }
     },
@@ -416,6 +582,8 @@ export function useWorkspace() {
       const snapshot = {
         files,
         directoryName,
+        workspaceSource,
+        activeGitHubTarget,
         loadSummary,
         hiddenPaths: new Set(hiddenPaths),
         selectedFilePath,
@@ -428,13 +596,15 @@ export function useWorkspace() {
       clearLineHighlight();
       setFiles([]);
       setDirectoryName(null);
+      setWorkspaceSource(null);
+      setActiveGitHubTarget(null);
+      syncUrlWithGitHubTarget(null);
       setLoadSummary(null);
       setAutoCollapsedNotice(false);
       setNoEdgesNotice(false);
       setError(null);
       setHiddenPaths(new Set());
       setSelectedFilePath(null);
-      setHoveredNodeId(null);
       setFocusRequest(null);
       setJumpHistory([]);
       setPendingLayoutUpdate(null);
@@ -446,6 +616,9 @@ export function useWorkspace() {
         showUndoBanner(`Closed "${snapshot.directoryName}"`, () => {
           setFiles(snapshot.files);
           setDirectoryName(snapshot.directoryName);
+          setWorkspaceSource(snapshot.workspaceSource);
+          setActiveGitHubTarget(snapshot.activeGitHubTarget);
+          syncUrlWithGitHubTarget(snapshot.activeGitHubTarget);
           setLoadSummary(snapshot.loadSummary);
           setHiddenPaths(snapshot.hiddenPaths);
           setSelectedFilePath(snapshot.selectedFilePath);
@@ -459,6 +632,7 @@ export function useWorkspace() {
       }
     },
     [
+      activeGitHubTarget,
       autoCollapsedNotice,
       clearLineHighlight,
       directoryName,
@@ -472,6 +646,7 @@ export function useWorkspace() {
       setEdges,
       setNodes,
       showUndoBanner,
+      workspaceSource,
     ],
   );
 
@@ -771,7 +946,6 @@ export function useWorkspace() {
   const clearSelection = useCallback(() => {
     clearLineHighlight();
     setSelectedFilePath(null);
-    setHoveredNodeId(null);
     setNodes((currentNodes) =>
       currentNodes.map((node) => (node.selected ? { ...node, selected: false } : node)),
     );
@@ -793,21 +967,6 @@ export function useWorkspace() {
     setFocusRequest(null);
   }, []);
 
-  const toggleHoverFocus = useCallback(() => {
-    setHoverFocusEnabled((current) => {
-      const next = !current;
-      try {
-        window.localStorage.setItem(HOVER_FOCUS_STORAGE_KEY, String(next));
-      } catch {
-        // Ignore storage persistence errors.
-      }
-      if (!next) {
-        setHoveredNodeId(null);
-      }
-      return next;
-    });
-  }, []);
-
   const lastJumpBackName =
     jumpHistory.length > 0 ? jumpHistory[jumpHistory.length - 1].name : null;
 
@@ -816,6 +975,8 @@ export function useWorkspace() {
     edges,
     files,
     directoryName,
+    workspaceSource,
+    loadingSource,
     workspaceId,
     loading,
     loadingProgress,
@@ -827,10 +988,6 @@ export function useWorkspace() {
     supportsDirectoryPicker,
     hiddenPaths,
     selectedFilePath,
-    hoveredNodeId,
-    setHoveredNodeId,
-    hoverFocusEnabled,
-    toggleHoverFocus,
     areAllCollapsed,
     focusRequest,
     relayoutNonce,
@@ -842,6 +999,8 @@ export function useWorkspace() {
     loadSampleData,
     openFolder,
     openFolderFromFileList,
+    inspectGitHubRepo,
+    downloadGitHubRepo,
     cancelLoading,
     closeWorkspace,
     dismissError,

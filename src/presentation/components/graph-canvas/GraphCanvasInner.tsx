@@ -36,6 +36,7 @@ import type {
   LoadingProgress,
   WorkspaceError,
   WorkspaceLoadSummary,
+  WorkspaceSource,
 } from '../../../domain/types';
 import {
   applyGraphFocusStyling,
@@ -72,6 +73,7 @@ export interface GraphCanvasInnerProps {
   isTraceDrawerOpen: boolean;
   onToggleTraceDrawer: () => void;
   loading: boolean;
+  loadingSource: WorkspaceSource | null;
   loadingProgress: LoadingProgress | null;
   error: WorkspaceError | null;
   onDismissError: () => void;
@@ -88,6 +90,7 @@ export interface GraphCanvasInnerProps {
   hiddenCount: number;
   loadSummary: WorkspaceLoadSummary | null;
   onOpenFolder: () => void;
+  onOpenGitHub: () => void;
   onLoadSample: () => void;
   onCancelLoading: () => void;
   onShowAllHidden: () => void;
@@ -99,10 +102,6 @@ export interface GraphCanvasInnerProps {
   focusRequest: FocusRequest | null;
   onFocusComplete: () => void;
   selectedFilePath: string | null;
-  hoveredNodeId: string | null;
-  onHoverNode: (nodeId: string | null) => void;
-  hoverFocusEnabled: boolean;
-  onToggleHoverFocus: () => void;
   onSelectionChange: (filePaths: string[]) => void;
   relayoutNonce: number;
   pendingLayoutUpdate: PendingLayoutUpdate;
@@ -130,6 +129,7 @@ export function GraphCanvasInner({
   isTraceDrawerOpen,
   onToggleTraceDrawer,
   loading,
+  loadingSource,
   loadingProgress,
   error,
   onDismissError,
@@ -146,6 +146,7 @@ export function GraphCanvasInner({
   hiddenCount,
   loadSummary,
   onOpenFolder,
+  onOpenGitHub,
   onLoadSample,
   onCancelLoading,
   onShowAllHidden,
@@ -157,10 +158,6 @@ export function GraphCanvasInner({
   focusRequest,
   onFocusComplete,
   selectedFilePath,
-  hoveredNodeId,
-  onHoverNode,
-  hoverFocusEnabled,
-  onToggleHoverFocus,
   onSelectionChange,
   relayoutNonce,
   pendingLayoutUpdate,
@@ -196,10 +193,9 @@ export function GraphCanvasInner({
     return () => window.cancelAnimationFrame(frameId);
   }, [fitView, reducedMotion, relayoutNonce]);
 
-  const activeFocusNodeId = selectedFilePath ?? (hoverFocusEnabled ? hoveredNodeId : null);
   const { nodes: styledNodes, edges: styledEdges } = useMemo(
-    () => applyGraphFocusStyling(nodes, edges, activeFocusNodeId, graphColors, reducedMotion),
-    [activeFocusNodeId, edges, graphColors, nodes, reducedMotion],
+    () => applyGraphFocusStyling(nodes, edges, selectedFilePath, graphColors, reducedMotion),
+    [edges, graphColors, nodes, reducedMotion, selectedFilePath],
   );
 
   const nodeById = useMemo(
@@ -279,12 +275,6 @@ export function GraphCanvasInner({
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onSelectionChange={handleSelectionChange}
-        onNodeMouseEnter={(_, node) => {
-          if (hoverFocusEnabled) onHoverNode(node.id);
-        }}
-        onNodeMouseLeave={() => {
-          if (hoverFocusEnabled) onHoverNode(null);
-        }}
         onEdgeClick={(_, edge) => {
           if (selectedFilePath === edge.target) {
             onJumpToLocation(edge.source, edge.data?.sourceLine);
@@ -338,13 +328,11 @@ export function GraphCanvasInner({
           hiddenCount={hiddenCount}
           canSearch={canSearch}
           areAllCollapsed={areAllCollapsed}
-          hoverFocusEnabled={hoverFocusEnabled}
           onToggleSidebar={onToggleSidebar}
           onToggleLegend={onToggleLegend}
           onCloseLegend={onCloseLegend}
           onRelayout={onRelayout}
           onToggleCollapseAll={onToggleCollapseAll}
-          onToggleHoverFocus={onToggleHoverFocus}
           onOpenSearch={onOpenSearch}
           onShowAllHidden={onShowAllHidden}
         />
@@ -379,7 +367,19 @@ export function GraphCanvasInner({
                         : 'border-red-800 bg-red-950/60 text-red-100 hover:bg-red-900/60',
                     )}
                   >
-                    Try Again
+                    Open Folder
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenGitHub}
+                    className={cn(
+                      'rounded border px-2.5 py-1 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
+                      isLight
+                        ? 'border-red-300 bg-white text-red-900 hover:bg-red-100'
+                        : 'border-red-800 bg-red-950/60 text-red-100 hover:bg-red-900/60',
+                    )}
+                  >
+                    Open GitHub
                   </button>
                   <button
                     type="button"
@@ -389,7 +389,7 @@ export function GraphCanvasInner({
                       accentLinkClass,
                     )}
                   >
-                    Load Sample Project
+                    Load Sample
                   </button>
                 </div>
               </div>
@@ -704,12 +704,14 @@ export function GraphCanvasInner({
 
       <EmptyState
         loading={loading}
+        loadingSource={loadingSource}
         loadingProgress={loadingProgress}
         directoryName={directoryName}
         fileCount={fileCount}
         hiddenCount={hiddenCount}
         loadSummary={loadSummary}
         onOpenFolder={onOpenFolder}
+        onOpenGitHub={onOpenGitHub}
         onLoadSample={onLoadSample}
         onCancelLoading={onCancelLoading}
         onShowAllHidden={onShowAllHidden}

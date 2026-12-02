@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchPalette } from './application/useSearchPalette';
 import { useSyntaxTheme } from './application/useSyntaxTheme';
 import { useWorkspace } from './application/useWorkspace';
+import { parseGitHubQueryParams } from './domain/github/githubUrl';
+import type { GitHubRepoInspection } from './infrastructure/githubRepository';
+import { GitHubRepoModal } from './presentation/components/GitHubRepoModal';
 import { Sidebar } from './presentation/components/Sidebar';
 import { SyntaxThemeProvider } from './presentation/components/SyntaxThemeProvider';
 import { GraphCanvas } from './presentation/components/graph-canvas/GraphCanvas';
@@ -18,9 +21,14 @@ function CodeCanvasApp() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isLegendOpen, setIsLegendOpen] = useState(false);
   const [isTraceDrawerOpen, setIsTraceDrawerOpen] = useState(false);
+  const [isGitHubModalOpen, setIsGitHubModalOpen] = useState(false);
+  const [githubModalNonce, setGithubModalNonce] = useState(0);
+  const [pendingGitHubInspection, setPendingGitHubInspection] =
+    useState<GitHubRepoInspection | null>(null);
   const [jumpAnnouncement, setJumpAnnouncement] = useState('');
   const fallbackInputRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLElement>(null);
+  const didCheckQueryRef = useRef(false);
 
   const workspace = useWorkspace();
 
@@ -61,6 +69,58 @@ function CodeCanvasApp() {
     syncSidebarForLoad(count);
   }, [syncSidebarForLoad, workspace]);
 
+  const openGitHubModal = useCallback((inspection: GitHubRepoInspection | null = null) => {
+    setPendingGitHubInspection(inspection);
+    setGithubModalNonce((current) => current + 1);
+    setIsGitHubModalOpen(true);
+  }, []);
+
+  const dismissGitHubModal = useCallback(() => {
+    workspace.cancelLoading();
+    setIsGitHubModalOpen(false);
+    setPendingGitHubInspection(null);
+  }, [workspace]);
+
+  const handleLoadGitHubSelection = useCallback(
+    async (
+      inspection: GitHubRepoInspection,
+      options: { subpath?: string; maxFiles?: number },
+    ) => {
+      setIsGitHubModalOpen(false);
+      setPendingGitHubInspection(null);
+      const outcome = await workspace.downloadGitHubRepo(inspection, options);
+      if (outcome.status === 'opened') {
+        syncSidebarForLoad(outcome.fileCount);
+      }
+    },
+    [syncSidebarForLoad, workspace],
+  );
+
+  // Auto-load a public GitHub repository when opened via shareable `?repo=owner/repo` URL.
+  useEffect(() => {
+    if (didCheckQueryRef.current) return;
+    didCheckQueryRef.current = true;
+
+    const initialTarget = parseGitHubQueryParams(window.location.search);
+    if (!initialTarget) return;
+
+    void (async () => {
+      const outcome = await workspace.inspectGitHubRepo(initialTarget, {
+        showGlobalError: true,
+      });
+      if (outcome.status === 'needs_narrowing') {
+        openGitHubModal(outcome.inspection);
+      } else if (outcome.status === 'ready') {
+        const result = await workspace.downloadGitHubRepo(outcome.inspection, {
+          subpath: outcome.inspection.initialSubpath,
+        });
+        if (result.status === 'opened') {
+          syncSidebarForLoad(result.fileCount);
+        }
+      }
+    })();
+  }, [openGitHubModal, syncSidebarForLoad, workspace]);
+
   const handleCloseWorkspace = useCallback(() => {
     setIsTraceDrawerOpen(false);
     workspace.closeWorkspace(syncSidebarForLoad);
@@ -88,6 +148,8 @@ function CodeCanvasApp() {
   // layer at a time (Legend -> mobile Sidebar -> Trace drawer -> locked focus).
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
+      if (isGitHubModalOpen) return;
+
       if (
         (event.metaKey || event.ctrlKey) &&
         event.key.toLowerCase() === 'b' &&
@@ -175,6 +237,7 @@ function CodeCanvasApp() {
   }, [
     effectiveTraceDrawerOpen,
     handleClearSelection,
+    isGitHubModalOpen,
     isLegendOpen,
     isSidebarOpen,
     searchPalette.isOpen,
@@ -216,6 +279,7 @@ function CodeCanvasApp() {
         onOpenFolder={() => {
           void handleOpenFolder();
         }}
+        onOpenGitHub={() => openGitHubModal()}
         onCloseWorkspace={handleCloseWorkspace}
         onOpenSearch={searchPalette.open}
         onFileSelect={handleSidebarFileSelect}
@@ -241,6 +305,7 @@ function CodeCanvasApp() {
         isTraceDrawerOpen={effectiveTraceDrawerOpen}
         onToggleTraceDrawer={() => setIsTraceDrawerOpen((value) => !value)}
         loading={workspace.loading}
+        loadingSource={workspace.loadingSource}
         loadingProgress={workspace.loadingProgress}
         error={workspace.error}
         onDismissError={workspace.dismissError}
@@ -259,6 +324,7 @@ function CodeCanvasApp() {
         onOpenFolder={() => {
           void handleOpenFolder();
         }}
+        onOpenGitHub={() => openGitHubModal()}
         onLoadSample={() => {
           void handleLoadSample();
         }}
@@ -272,10 +338,6 @@ function CodeCanvasApp() {
         focusRequest={workspace.focusRequest}
         onFocusComplete={workspace.clearFocusRequest}
         selectedFilePath={workspace.selectedFilePath}
-        hoveredNodeId={workspace.hoveredNodeId}
-        onHoverNode={workspace.setHoveredNodeId}
-        hoverFocusEnabled={workspace.hoverFocusEnabled}
-        onToggleHoverFocus={workspace.toggleHoverFocus}
         onSelectionChange={workspace.handleGraphSelectionChange}
         relayoutNonce={workspace.relayoutNonce}
         pendingLayoutUpdate={workspace.pendingLayoutUpdate}
@@ -290,6 +352,16 @@ function CodeCanvasApp() {
       />
 
       <SearchPalette controller={searchPalette} />
+
+      {isGitHubModalOpen && (
+        <GitHubRepoModal
+          key={githubModalNonce}
+          initialInspection={pendingGitHubInspection}
+          onClose={dismissGitHubModal}
+          onInspect={workspace.inspectGitHubRepo}
+          onLoadSelection={handleLoadGitHubSelection}
+        />
+      )}
     </div>
   );
 }
