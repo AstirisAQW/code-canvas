@@ -5,6 +5,7 @@ import { cn } from '../../theme/cn';
 import { getFileColor } from '../../theme/fileTypeColors';
 
 interface SearchResultRowProps {
+  id: string;
   result: SearchResult;
   isActive: boolean;
   isLight: boolean;
@@ -15,48 +16,48 @@ interface SearchResultRowProps {
 const SYMBOL_BADGE: Record<SymbolKind, { label: string; darkClass: string; lightClass: string }> = {
   function: {
     label: 'fn',
-    darkClass: 'bg-blue-500/15 text-blue-400',
-    lightClass: 'bg-blue-100 text-blue-700',
+    darkClass: 'bg-blue-500/20 text-blue-300',
+    lightClass: 'bg-blue-100 text-blue-800',
   },
   component: {
     label: 'cmp',
-    darkClass: 'bg-cyan-500/15 text-cyan-300',
-    lightClass: 'bg-cyan-100 text-cyan-700',
+    darkClass: 'bg-cyan-500/20 text-cyan-300',
+    lightClass: 'bg-cyan-100 text-cyan-800',
   },
   class: {
     label: 'cls',
-    darkClass: 'bg-amber-500/15 text-amber-400',
-    lightClass: 'bg-amber-100 text-amber-700',
+    darkClass: 'bg-amber-500/20 text-amber-300',
+    lightClass: 'bg-amber-100 text-amber-800',
   },
   interface: {
     label: 'int',
-    darkClass: 'bg-emerald-500/15 text-emerald-400',
-    lightClass: 'bg-emerald-100 text-emerald-700',
+    darkClass: 'bg-emerald-500/20 text-emerald-300',
+    lightClass: 'bg-emerald-100 text-emerald-800',
   },
   type: {
     label: 'typ',
-    darkClass: 'bg-teal-500/15 text-teal-400',
-    lightClass: 'bg-teal-100 text-teal-700',
+    darkClass: 'bg-teal-500/20 text-teal-300',
+    lightClass: 'bg-teal-100 text-teal-800',
   },
   enum: {
     label: 'enm',
-    darkClass: 'bg-orange-500/15 text-orange-400',
-    lightClass: 'bg-orange-100 text-orange-700',
+    darkClass: 'bg-orange-500/20 text-orange-300',
+    lightClass: 'bg-orange-100 text-orange-800',
   },
   const: {
     label: 'val',
-    darkClass: 'bg-purple-500/15 text-purple-400',
-    lightClass: 'bg-purple-100 text-purple-700',
+    darkClass: 'bg-purple-500/20 text-purple-300',
+    lightClass: 'bg-purple-100 text-purple-800',
   },
   heading: {
     label: 'md',
-    darkClass: 'bg-fuchsia-500/15 text-fuchsia-400',
-    lightClass: 'bg-fuchsia-100 text-fuchsia-700',
+    darkClass: 'bg-fuchsia-500/20 text-fuchsia-300',
+    lightClass: 'bg-fuchsia-100 text-fuchsia-800',
   },
   selector: {
     label: 'css',
-    darkClass: 'bg-sky-500/15 text-sky-400',
-    lightClass: 'bg-sky-100 text-sky-700',
+    darkClass: 'bg-sky-500/20 text-sky-300',
+    lightClass: 'bg-sky-100 text-sky-800',
   },
 };
 
@@ -92,7 +93,7 @@ function HighlightedText({
             key={idx}
             className={cn(
               'rounded-[2px] bg-transparent font-semibold',
-              isLight ? 'bg-blue-100 text-blue-700' : 'bg-blue-500/25 text-blue-300',
+              isLight ? 'bg-blue-100 text-blue-800' : 'bg-blue-500/25 text-blue-200',
             )}
           >
             {segment.value}
@@ -106,6 +107,7 @@ function HighlightedText({
 }
 
 export function SearchResultRow({
+  id,
   result,
   isActive,
   isLight,
@@ -120,34 +122,41 @@ export function SearchResultRow({
     }
   }, [isActive]);
 
+  const secondaryTextClass = isLight ? 'text-neutral-600' : 'text-neutral-400';
+
   return (
     <button
       ref={buttonRef}
+      id={id}
       type="button"
       role="option"
+      tabIndex={-1}
       aria-selected={isActive}
       onClick={() => onSelect(result)}
       onMouseEnter={onMouseEnter}
       className={cn(
-        'flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors',
+        'flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
         isActive
           ? isLight
             ? 'bg-blue-50 text-neutral-900'
-            : 'bg-blue-500/15 text-white'
+            : 'bg-blue-500/20 text-white'
           : isLight
-            ? 'text-neutral-700 hover:bg-neutral-100'
-            : 'text-neutral-300 hover:bg-white/5',
-        result.isHidden && 'opacity-70',
+            ? 'text-neutral-800 hover:bg-neutral-100'
+            : 'text-neutral-200 hover:bg-white/5',
+        result.isHidden && 'opacity-80',
       )}
     >
       {result.kind === 'file' && (
-        <FileCode2 className={cn('h-4 w-4 shrink-0', getFileColor(result.fileName))} />
+        <FileCode2
+          aria-hidden="true"
+          className={cn('h-4 w-4 shrink-0', getFileColor(result.fileName, isLight))}
+        />
       )}
 
       {result.kind === 'symbol' && (
         <span
           className={cn(
-            'flex h-5 w-8 shrink-0 items-center justify-center rounded font-mono text-[10px] font-semibold uppercase',
+            'flex h-5 w-8 shrink-0 items-center justify-center rounded font-mono text-[11px] font-semibold uppercase',
             isLight
               ? SYMBOL_BADGE[result.symbolKind].lightClass
               : SYMBOL_BADGE[result.symbolKind].darkClass,
@@ -158,12 +167,7 @@ export function SearchResultRow({
       )}
 
       {result.kind === 'code' && (
-        <Code2
-          className={cn(
-            'h-4 w-4 shrink-0',
-            isLight ? 'text-neutral-400' : 'text-neutral-500',
-          )}
-        />
+        <Code2 aria-hidden="true" className={cn('h-4 w-4 shrink-0', secondaryTextClass)} />
       )}
 
       <div className="min-w-0 flex-1">
@@ -176,12 +180,7 @@ export function SearchResultRow({
                 isLight={isLight}
               />
             </span>
-            <span
-              className={cn(
-                'truncate font-mono text-xs',
-                isLight ? 'text-neutral-400' : 'text-neutral-500',
-              )}
-            >
+            <span className={cn('truncate font-mono text-xs', secondaryTextClass)}>
               {result.directory}
             </span>
           </div>
@@ -197,22 +196,25 @@ export function SearchResultRow({
                   isLight={isLight}
                 />
               </span>
-              <span
-                className={cn(
-                  'shrink-0 font-mono text-xs',
-                  isLight ? 'text-neutral-400' : 'text-neutral-500',
-                )}
-              >
+              {result.exported && (
+                <span
+                  className={cn(
+                    'shrink-0 rounded border px-1 font-mono text-[11px] font-medium',
+                    isLight
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300',
+                  )}
+                  title="Exported symbol"
+                >
+                  exp
+                </span>
+              )}
+              <span className={cn('shrink-0 font-mono text-xs tabular-nums', secondaryTextClass)}>
                 {result.fileName}:{result.line + 1}
               </span>
             </div>
             {result.preview && (
-              <span
-                className={cn(
-                  'truncate font-mono text-[11px]',
-                  isLight ? 'text-neutral-500' : 'text-neutral-500',
-                )}
-              >
+              <span className={cn('truncate font-mono text-xs', secondaryTextClass)}>
                 {result.preview}
               </span>
             )}
@@ -228,12 +230,7 @@ export function SearchResultRow({
                 isLight={isLight}
               />
             </span>
-            <span
-              className={cn(
-                'truncate font-mono text-[11px]',
-                isLight ? 'text-neutral-400' : 'text-neutral-500',
-              )}
-            >
+            <span className={cn('truncate font-mono text-xs tabular-nums', secondaryTextClass)}>
               {result.filePath}:{result.line + 1}
             </span>
           </div>
@@ -243,14 +240,14 @@ export function SearchResultRow({
       {result.isHidden && (
         <span
           className={cn(
-            'inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium',
+            'inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium',
             isLight
-              ? 'border-neutral-200 bg-neutral-100 text-neutral-500'
-              : 'border-neutral-700 bg-neutral-800/80 text-neutral-400',
+              ? 'border-neutral-300 bg-neutral-100 text-neutral-700'
+              : 'border-neutral-700 bg-neutral-800 text-neutral-300',
           )}
           title="Selecting will unhide this file on the canvas"
         >
-          <EyeOff className="h-2.5 w-2.5" />
+          <EyeOff className="h-3 w-3" aria-hidden="true" />
           Hidden
         </span>
       )}
