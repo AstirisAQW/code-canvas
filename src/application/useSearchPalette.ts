@@ -15,6 +15,7 @@ interface UseSearchPaletteOptions {
   files: FileNodeData[];
   workspaceId: number;
   hiddenPaths: ReadonlySet<string>;
+  shortcutDisabled?: boolean;
   onJumpToLocation: (filePath: string, line?: number) => void;
   onAfterJump?: (announcement: string) => void;
 }
@@ -87,6 +88,7 @@ export function useSearchPalette({
   files,
   workspaceId,
   hiddenPaths,
+  shortcutDisabled = false,
   onJumpToLocation,
   onAfterJump,
 }: UseSearchPaletteOptions): SearchPaletteController {
@@ -227,24 +229,19 @@ export function useSearchPalette({
   useEffect(() => {
     function handleGlobalKeyDown(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-        if (!canSearch) return;
+        if (!canSearch || shortcutDisabled) return;
         event.preventDefault();
-        setIsOpen((currentlyOpen) => {
-          if (currentlyOpen) {
-            restorePreviousFocus();
-            return false;
-          }
-          previousFocusRef.current = document.activeElement as HTMLElement | null;
-          setActiveIndexState(0);
-          setOpenNonce((count) => count + 1);
-          return true;
-        });
+        if (isOpen) {
+          close();
+        } else {
+          open();
+        }
       }
     }
 
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [canSearch, restorePreviousFocus]);
+  }, [canSearch, close, isOpen, open, shortcutDisabled]);
 
   return {
     isOpen: canSearch && isOpen,

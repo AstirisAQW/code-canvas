@@ -1,16 +1,14 @@
 import { useEffect, useRef } from 'react';
 import type { FileFlowNode } from '../infrastructure/reactflow/graphAdapter';
 
+const BULK_RESIZE_SETTLE_MS = 80;
+const UNCHANGED_HEIGHT_FALLBACK_MS = 280;
+
 export type PendingLayoutUpdate =
   | { kind: 'single'; nodeId: string; previousHeight: number; token: number }
   | { kind: 'all'; token: number }
   | null;
 
-/**
- * Reactively applies column-local vertical shifting (for single-card toggles)
- * or full column restacking (for bulk Collapse/Expand All) as soon as React
- * Flow's ResizeObserver reports updated `measured.height` values.
- */
 export function useRelayoutOnMeasureChange(
   pendingUpdate: PendingLayoutUpdate,
   nodes: FileFlowNode[],
@@ -40,20 +38,28 @@ export function useRelayoutOnMeasureChange(
       ) {
         onShiftColumn(pendingUpdate.nodeId, currentHeight - pendingUpdate.previousHeight);
         onComplete();
+        return;
       }
-      return;
+
+      const fallbackId = window.setTimeout(onComplete, UNCHANGED_HEIGHT_FALLBACK_MS);
+      return () => window.clearTimeout(fallbackId);
     }
 
-    if (trackedTokenRef.current !== pendingUpdate.token) {
+    const isNewToken = trackedTokenRef.current !== pendingUpdate.token;
+    if (isNewToken) {
       trackedTokenRef.current = pendingUpdate.token;
       baselineKeyRef.current = measuredHeightsKey;
-      return;
     }
 
-    if (measuredHeightsKey !== baselineKeyRef.current) {
+    const hasMeasuredChange = !isNewToken && measuredHeightsKey !== baselineKeyRef.current;
+    const delayMs = hasMeasuredChange ? BULK_RESIZE_SETTLE_MS : UNCHANGED_HEIGHT_FALLBACK_MS;
+
+    const timerId = window.setTimeout(() => {
       baselineKeyRef.current = measuredHeightsKey;
       onRelayoutAll();
       onComplete();
-    }
+    }, delayMs);
+
+    return () => window.clearTimeout(timerId);
   }, [measuredHeightsKey, nodes, onComplete, onRelayoutAll, onShiftColumn, pendingUpdate]);
 }

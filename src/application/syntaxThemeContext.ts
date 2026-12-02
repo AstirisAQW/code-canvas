@@ -7,7 +7,6 @@ export type PrismTheme = Record<string, CSSProperties>;
 
 export interface SyntaxThemeContextValue {
   themeName: ThemeMode;
-  setThemeName: (themeName: ThemeMode) => void;
   toggleTheme: () => void;
   syntaxTheme: PrismTheme;
   codeBackground: string;

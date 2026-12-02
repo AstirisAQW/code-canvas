@@ -7,11 +7,6 @@ import { useReducedMotion } from './useReducedMotion';
 const WHOLE_NODE_ZOOM = 0.8;
 const LINE_FOCUS_ZOOM = 1.0;
 
-/**
- * Centers the React Flow viewport on a requested file node or exact source line.
- * Defers by one animation frame so simultaneous unhide/expand node updates have
- * committed before reading node coordinates and dimensions.
- */
 export function useFocusNode(
   focusRequest: FocusRequest | null,
   onFocusComplete: () => void,
