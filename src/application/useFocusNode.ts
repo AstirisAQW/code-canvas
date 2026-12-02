@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useReactFlow } from '@xyflow/react';
 import type { FocusRequest } from '../domain/types';
 import { getLineCenterOffsetY } from '../infrastructure/reactflow/nodeMetrics';
+import { useReducedMotion } from './useReducedMotion';
 
 const WHOLE_NODE_ZOOM = 0.8;
 const LINE_FOCUS_ZOOM = 1.0;
@@ -16,6 +17,7 @@ export function useFocusNode(
   onFocusComplete: () => void,
 ) {
   const { setCenter, getNode } = useReactFlow();
+  const reducedMotion = useReducedMotion();
   const lastHandledNonce = useRef<number>(0);
 
   useEffect(() => {
@@ -32,18 +34,19 @@ export function useFocusNode(
       const width = node.measured?.width ?? 400;
       const height = node.measured?.height ?? 200;
       const centerX = node.position.x + width / 2;
+      const duration = reducedMotion ? 0 : 400;
 
       if (focusRequest.line !== undefined) {
         const centerY = node.position.y + getLineCenterOffsetY(focusRequest.line);
-        setCenter(centerX, centerY, { zoom: LINE_FOCUS_ZOOM, duration: 400 });
+        setCenter(centerX, centerY, { zoom: LINE_FOCUS_ZOOM, duration });
       } else {
         const centerY = node.position.y + height / 2;
-        setCenter(centerX, centerY, { zoom: WHOLE_NODE_ZOOM, duration: 400 });
+        setCenter(centerX, centerY, { zoom: WHOLE_NODE_ZOOM, duration });
       }
 
       onFocusComplete();
     });
 
     return () => window.cancelAnimationFrame(frameId);
-  }, [focusRequest, getNode, onFocusComplete, setCenter]);
+  }, [focusRequest, getNode, onFocusComplete, reducedMotion, setCenter]);
 }
