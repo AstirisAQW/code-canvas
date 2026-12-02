@@ -7,6 +7,7 @@ import { cn } from '../theme/cn';
 import { getLoadingLabel } from '../theme/loadingLabel';
 import { formatShortcut } from '../theme/shortcuts';
 import { SidebarHeader } from './SidebarHeader';
+import { GitHubMark } from './GitHubRepoModal';
 import { WorkspaceTree } from './workspace-tree/WorkspaceTree';
 
 interface SidebarProps {
@@ -18,6 +19,7 @@ interface SidebarProps {
   isOpen: boolean;
   onCloseSidebar: () => void;
   onOpenFolder: () => void;
+  onOpenGitHub: () => void;
   onCloseWorkspace: () => void;
   onOpenSearch: () => void;
   onFileSelect: (filePath: string) => void;
@@ -37,6 +39,7 @@ export function Sidebar({
   isOpen,
   onCloseSidebar,
   onOpenFolder,
+  onOpenGitHub,
   onCloseWorkspace,
   onOpenSearch,
   onFileSelect,
@@ -89,14 +92,15 @@ export function Sidebar({
           <SidebarHeader onCloseSidebar={onCloseSidebar} />
 
           {!directoryName ? (
-            <div>
+            <div className="space-y-2.5">
               <p
                 className={cn(
                   'mb-4 text-pretty text-sm leading-relaxed',
                   isLight ? 'text-neutral-600' : 'text-neutral-300',
                 )}
               >
-                Open a local repository to explore files and line-level imports.
+                Open a local folder or public GitHub repository to explore files and line-level
+                imports.
               </p>
               <button
                 type="button"
@@ -111,6 +115,20 @@ export function Sidebar({
               >
                 <FolderOpen className="h-4 w-4" aria-hidden="true" />
                 <span>{getLoadingLabel(loadingProgress, loading)}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenGitHub}
+                disabled={loading}
+                className={cn(
+                  'flex w-full items-center justify-center gap-2 rounded-md border px-4 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50',
+                  isLight
+                    ? 'border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50'
+                    : 'border-neutral-700 bg-neutral-900 text-neutral-100 hover:bg-neutral-800',
+                )}
+              >
+                <GitHubMark className="h-4 w-4" />
+                <span>Open GitHub Repo</span>
               </button>
             </div>
           ) : (
@@ -138,8 +156,8 @@ export function Sidebar({
                       type="button"
                       onClick={onOpenFolder}
                       disabled={loading}
-                      title="Open another folder"
-                      aria-label="Open another folder"
+                      title="Open another local folder"
+                      aria-label="Open another local folder"
                       className={cn(
                         'rounded p-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50',
                         isLight
@@ -148,6 +166,21 @@ export function Sidebar({
                       )}
                     >
                       <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onOpenGitHub}
+                      disabled={loading}
+                      title="Open a GitHub repository"
+                      aria-label="Open a GitHub repository"
+                      className={cn(
+                        'rounded p-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50',
+                        isLight
+                          ? 'text-neutral-600 hover:bg-neutral-200 hover:text-neutral-900'
+                          : 'text-neutral-300 hover:bg-neutral-800 hover:text-white',
+                      )}
+                    >
+                      <GitHubMark className="h-3.5 w-3.5" />
                     </button>
                     <button
                       type="button"

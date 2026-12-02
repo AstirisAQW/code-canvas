@@ -1,18 +1,21 @@
 import { Eye, FolderOpen, Loader2, Play } from 'lucide-react';
 import { useSyntaxTheme } from '../../application/useSyntaxTheme';
-import type { LoadingProgress, WorkspaceLoadSummary } from '../../domain/types';
+import type { LoadingProgress, WorkspaceLoadSummary, WorkspaceSource } from '../../domain/types';
 import { ALLOWED_EXTENSIONS } from '../../domain/workspace/filePolicy';
 import { cn } from '../theme/cn';
 import { getLoadingLabel } from '../theme/loadingLabel';
+import { GitHubMark } from './GitHubRepoModal';
 
 interface EmptyStateProps {
   loading: boolean;
+  loadingSource: WorkspaceSource | null;
   loadingProgress: LoadingProgress | null;
   directoryName: string | null;
   fileCount: number;
   hiddenCount: number;
   loadSummary: WorkspaceLoadSummary | null;
   onOpenFolder: () => void;
+  onOpenGitHub: () => void;
   onLoadSample: () => void;
   onCancelLoading: () => void;
   onShowAllHidden: () => void;
@@ -70,12 +73,14 @@ function CodeGraphMotif({ isLight }: { isLight: boolean }) {
 
 export function EmptyState({
   loading,
+  loadingSource,
   loadingProgress,
   directoryName,
   fileCount,
   hiddenCount,
   loadSummary,
   onOpenFolder,
+  onOpenGitHub,
   onLoadSample,
   onCancelLoading,
   onShowAllHidden,
@@ -113,7 +118,9 @@ export function EmptyState({
                 {getLoadingLabel(loadingProgress, true)}
               </p>
               <p className="text-xs" style={{ color: graphColors.emptyBodyText }}>
-                Files stay local in your browser.
+                {loadingSource === 'github'
+                  ? 'Fetching public files directly from GitHub.'
+                  : 'Files stay local in your browser.'}
               </p>
             </div>
             {canCancel && (
@@ -247,8 +254,8 @@ export function EmptyState({
           className="mx-auto mb-7 max-w-sm text-pretty text-sm leading-relaxed"
           style={{ color: graphColors.emptyBodyText }}
         >
-          Open a local folder to trace import and export links line by line, or explore the built-in
-          sample project.
+          Open a local folder or public GitHub repository to trace import and export links line by
+          line.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-3">
           <button
@@ -261,7 +268,7 @@ export function EmptyState({
           </button>
           <button
             type="button"
-            onClick={onLoadSample}
+            onClick={onOpenGitHub}
             className={cn(
               'inline-flex items-center justify-center gap-2 rounded-md border px-5 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
               isLight
@@ -269,15 +276,30 @@ export function EmptyState({
                 : 'border-neutral-700 bg-neutral-900 text-neutral-100 hover:bg-neutral-800',
             )}
           >
-            <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-            Load Sample Project
+            <GitHubMark className="h-4 w-4" />
+            Open GitHub Repo
+          </button>
+        </div>
+        <div className="mt-4">
+          <button
+            type="button"
+            onClick={onLoadSample}
+            className={cn(
+              'inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
+              isLight
+                ? 'text-blue-700 hover:bg-blue-50'
+                : 'text-blue-400 hover:bg-blue-500/15',
+            )}
+          >
+            <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+            Explore Sample Project
           </button>
         </div>
         <p
-          className="mt-5 text-balance font-mono text-xs"
+          className="mt-4 text-balance font-mono text-xs"
           style={{ color: graphColors.emptyMutedText }}
         >
-          100% local · TS, JS, CSS, HTML, JSON, MD (excludes lockfiles &amp; root configs)
+          Runs in your browser · TS, JS, CSS, HTML, JSON, MD
         </p>
       </div>
     </div>
