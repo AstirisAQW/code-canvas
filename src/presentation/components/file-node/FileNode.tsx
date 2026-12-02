@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import { useSyntaxTheme } from '../../../application/useSyntaxTheme';
 import type { FileFlowNode } from '../../../infrastructure/reactflow/graphAdapter';
@@ -7,7 +7,7 @@ import { FileNodeBody } from './FileNodeBody';
 import { FileNodeConnectionHandles } from './FileNodeConnectionHandles';
 import { FileNodeHeader } from './FileNodeHeader';
 
-export function FileNode({ id, data, selected }: NodeProps<FileFlowNode>) {
+export const FileNode = memo(function FileNode({ id, data, selected }: NodeProps<FileFlowNode>) {
   const {
     file,
     connections = { imports: [], exports: [] },
@@ -69,12 +69,12 @@ export function FileNode({ id, data, selected }: NodeProps<FileFlowNode>) {
 
   return (
     <div
-      className="group relative flex min-w-100 max-w-200 flex-col rounded-xl border shadow-xl transition-opacity duration-200"
+      className="group relative flex min-w-100 max-w-200 flex-col rounded-xl border shadow-sm transition-opacity duration-200"
       style={{
         backgroundColor: graphColors.nodeBackground,
         borderColor: selected ? graphColors.nodeSelectedBorder : graphColors.nodeBorder,
         opacity: dimmed ? 0.32 : 1,
-        boxShadow: selected ? '0 8px 24px -4px rgba(59, 130, 246, 0.28)' : undefined,
+        boxShadow: selected ? '0 8px 20px -4px rgba(59, 130, 246, 0.25)' : undefined,
       }}
     >
       <FileNodeHeader
@@ -135,4 +135,4 @@ export function FileNode({ id, data, selected }: NodeProps<FileFlowNode>) {
       </div>
     </div>
   );
-}
+});

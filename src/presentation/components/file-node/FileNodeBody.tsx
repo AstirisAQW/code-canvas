@@ -1,6 +1,32 @@
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
+import { memo, useMemo } from 'react';
+import type {} from 'react-syntax-highlighter';
+import SyntaxHighlighter from 'react-syntax-highlighter/dist/esm/prism-light';
+import css from 'react-syntax-highlighter/dist/esm/languages/prism/css';
+import javascript from 'react-syntax-highlighter/dist/esm/languages/prism/javascript';
+import json from 'react-syntax-highlighter/dist/esm/languages/prism/json';
+import jsx from 'react-syntax-highlighter/dist/esm/languages/prism/jsx';
+import markdown from 'react-syntax-highlighter/dist/esm/languages/prism/markdown';
+import markup from 'react-syntax-highlighter/dist/esm/languages/prism/markup';
+import tsx from 'react-syntax-highlighter/dist/esm/languages/prism/tsx';
+import typescript from 'react-syntax-highlighter/dist/esm/languages/prism/typescript';
 import type { PrismTheme } from '../../../application/syntaxThemeContext';
 import type { FileNodeData } from '../../../domain/types';
+
+SyntaxHighlighter.registerLanguage('typescript', typescript);
+SyntaxHighlighter.registerLanguage('tsx', tsx);
+SyntaxHighlighter.registerLanguage('javascript', javascript);
+SyntaxHighlighter.registerLanguage('jsx', jsx);
+SyntaxHighlighter.registerLanguage('css', css);
+SyntaxHighlighter.registerLanguage('html', markup);
+SyntaxHighlighter.registerLanguage('markup', markup);
+SyntaxHighlighter.registerLanguage('json', json);
+SyntaxHighlighter.registerLanguage('markdown', markdown);
+
+const CODE_TAG_PROPS = {
+  style: {
+    fontFamily: 'var(--font-mono)',
+  },
+} as const;
 
 interface FileNodeBodyProps {
   file: FileNodeData;
@@ -11,7 +37,7 @@ interface FileNodeBodyProps {
   lineHeight: number;
 }
 
-export function FileNodeBody({
+export const FileNodeBody = memo(function FileNodeBody({
   file,
   syntaxTheme,
   codeBackground,
@@ -19,6 +45,30 @@ export function FileNodeBody({
   paddingTop,
   lineHeight,
 }: FileNodeBodyProps) {
+  const customStyle = useMemo(
+    () => ({
+      margin: 0,
+      padding: `${paddingTop}px 1rem`,
+      background: codeBackground,
+      backgroundColor: codeBackground,
+      fontFamily: 'var(--font-mono)',
+      fontSize: '12px',
+      lineHeight: `${lineHeight}px`,
+    }),
+    [codeBackground, lineHeight, paddingTop],
+  );
+
+  const lineNumberStyle = useMemo(
+    () => ({
+      minWidth: '3em',
+      paddingRight: '1em',
+      color: lineNumberColor,
+      textAlign: 'right' as const,
+      fontFamily: 'var(--font-mono)',
+    }),
+    [lineNumberColor],
+  );
+
   const handleWheel = (event: React.WheelEvent<HTMLDivElement>) => {
     const isHorizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY) || event.shiftKey;
     if (!isHorizontal) return;
@@ -34,31 +84,13 @@ export function FileNodeBody({
         language={file.language}
         style={syntaxTheme}
         className="custom-scrollbar"
-        customStyle={{
-          margin: 0,
-          padding: `${paddingTop}px 1rem`,
-          background: codeBackground,
-          backgroundColor: codeBackground,
-          fontFamily: 'var(--font-mono)',
-          fontSize: '12px',
-          lineHeight: `${lineHeight}px`,
-        }}
-        codeTagProps={{
-          style: {
-            fontFamily: 'var(--font-mono)',
-          },
-        }}
+        customStyle={customStyle}
+        codeTagProps={CODE_TAG_PROPS}
         showLineNumbers
-        lineNumberStyle={{
-          minWidth: '3em',
-          paddingRight: '1em',
-          color: lineNumberColor,
-          textAlign: 'right',
-          fontFamily: 'var(--font-mono)',
-        }}
+        lineNumberStyle={lineNumberStyle}
       >
         {file.content}
       </SyntaxHighlighter>
     </div>
   );
-}
+});
