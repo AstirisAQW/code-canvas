@@ -5,6 +5,7 @@ import {
   Controls,
   MiniMap,
   ReactFlow,
+  useNodesInitialized,
   useReactFlow,
   type OnEdgesChange,
   type OnNodesChange,
@@ -39,7 +40,8 @@ import type {
   WorkspaceSource,
 } from '../../../domain/types';
 import {
-  applyGraphFocusStyling,
+  applyNodeDimming,
+  styleFocusEdges,
   type DependencyFlowEdge,
   type FileFlowNode,
 } from '../../../infrastructure/reactflow/graphAdapter';
@@ -57,6 +59,71 @@ interface ConnectedJumpItem {
   fileName: string;
   line: number;
   isHidden: boolean;
+}
+
+function TraceConnectionList({
+  title,
+  headingClass,
+  items,
+  isLight,
+  className,
+  onJumpToLocation,
+}: {
+  title: string;
+  headingClass: string;
+  items: ConnectedJumpItem[];
+  isLight: boolean;
+  className?: string;
+  onJumpToLocation: (filePath: string, line?: number) => void;
+}) {
+  if (items.length === 0) return null;
+
+  return (
+    <div className={className}>
+      <p className={cn('mb-1.5 text-[11px] font-semibold uppercase tracking-wider', headingClass)}>
+        {title} ({items.length})
+      </p>
+      <ul role="list" className="space-y-0.5">
+        {items.map((item) => (
+          <li key={item.id}>
+            <button
+              type="button"
+              onClick={() => onJumpToLocation(item.filePath, item.line)}
+              className={cn(
+                'flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left font-mono transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
+                isLight ? 'hover:bg-neutral-100' : 'hover:bg-white/10',
+              )}
+            >
+              <span className="truncate">{item.fileName}</span>
+              <span className="flex shrink-0 items-center gap-1.5">
+                {item.isHidden && (
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-0.5 rounded border px-1 py-0.5 font-sans text-[11px] font-medium',
+                      isLight
+                        ? 'border-neutral-300 bg-neutral-100 text-neutral-700'
+                        : 'border-neutral-700 bg-neutral-800 text-neutral-300',
+                    )}
+                  >
+                    <EyeOff className="h-2.5 w-2.5" aria-hidden="true" />
+                    Hidden
+                  </span>
+                )}
+                <span
+                  className={cn(
+                    'tabular-nums',
+                    isLight ? 'text-neutral-600' : 'text-neutral-400',
+                  )}
+                >
+                  :{item.line + 1}
+                </span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 export interface GraphCanvasInnerProps {
@@ -104,6 +171,7 @@ export interface GraphCanvasInnerProps {
   selectedFilePath: string | null;
   onSelectionChange: (filePaths: string[]) => void;
   relayoutNonce: number;
+  skipAutoLayout: boolean;
   pendingLayoutUpdate: PendingLayoutUpdate;
   onRelayout: () => void;
   onRelayoutSilently: () => void;
@@ -111,6 +179,7 @@ export interface GraphCanvasInnerProps {
   onClearPendingLayoutUpdate: () => void;
   areAllCollapsed: boolean;
   onToggleCollapseAll: () => void;
+  onExpandAll: () => void;
   canSearch: boolean;
   onOpenSearch: () => void;
 }
@@ -160,6 +229,7 @@ export function GraphCanvasInner({
   selectedFilePath,
   onSelectionChange,
   relayoutNonce,
+  skipAutoLayout,
   pendingLayoutUpdate,
   onRelayout,
   onRelayoutSilently,
@@ -167,16 +237,18 @@ export function GraphCanvasInner({
   onClearPendingLayoutUpdate,
   areAllCollapsed,
   onToggleCollapseAll,
+  onExpandAll,
   canSearch,
   onOpenSearch,
 }: GraphCanvasInnerProps) {
   const { themeName, graphColors } = useSyntaxTheme();
   const { fitView } = useReactFlow();
+  const nodesInitialized = useNodesInitialized();
   const reducedMotion = useReducedMotion();
   const isLight = themeName === 'light';
 
   useFocusNode(focusRequest, onFocusComplete);
-  useAutoLayoutOnMeasure(nodes.length, onRelayoutSilently);
+  useAutoLayoutOnMeasure(nodes.length, onRelayoutSilently, skipAutoLayout);
   useRelayoutOnMeasureChange(
     pendingLayoutUpdate,
     nodes,
@@ -193,9 +265,13 @@ export function GraphCanvasInner({
     return () => window.cancelAnimationFrame(frameId);
   }, [fitView, reducedMotion, relayoutNonce]);
 
-  const { nodes: styledNodes, edges: styledEdges } = useMemo(
-    () => applyGraphFocusStyling(nodes, edges, selectedFilePath, graphColors, reducedMotion),
-    [edges, graphColors, nodes, reducedMotion, selectedFilePath],
+  const { edges: styledEdges, connectedIds } = useMemo(
+    () => styleFocusEdges(edges, selectedFilePath, graphColors),
+    [edges, graphColors, selectedFilePath],
+  );
+  const styledNodes = useMemo(
+    () => applyNodeDimming(nodes, connectedIds),
+    [connectedIds, nodes],
   );
 
   const nodeById = useMemo(
@@ -264,7 +340,6 @@ export function GraphCanvasInner({
       className="relative min-w-0 flex-1 overflow-hidden focus:outline-none"
       style={{ backgroundColor: graphColors.canvasBackground }}
     >
-      {/* Keep a single accessible <h1> on loaded graphs (EmptyState owns <h1> when empty). */}
       {directoryName && fileCount > 0 && (
         <h1 className="sr-only">Code Canvas — {directoryName}</h1>
       )}
@@ -283,6 +358,7 @@ export function GraphCanvasInner({
           }
         }}
         nodesConnectable={false}
+        onlyRenderVisibleElements={nodesInitialized && pendingLayoutUpdate === null}
         nodeTypes={nodeTypes}
         fitView
         minZoom={0.05}
@@ -338,7 +414,6 @@ export function GraphCanvasInner({
         />
       </ReactFlow>
 
-      {/* Top-center transient notices (below top-left & top-right toolbars, clear of MiniMap) */}
       {hasTopNotices && (
         <div className="pointer-events-none absolute top-18 right-4 left-4 z-20 flex flex-col items-center gap-2">
           {error && (
@@ -457,7 +532,7 @@ export function GraphCanvasInner({
               <span>Opened {fileCount} files collapsed for readability.</span>
               <button
                 type="button"
-                onClick={onToggleCollapseAll}
+                onClick={onExpandAll}
                 className={cn(
                   'rounded px-2 py-1 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
                   accentLinkClass,
@@ -505,7 +580,6 @@ export function GraphCanvasInner({
         </div>
       )}
 
-      {/* Bottom-center Focused Trace HUD + keyboard-navigable neighbor jump drawer */}
       {selectedNode && (
         <div className="pointer-events-none absolute right-14 bottom-4 left-14 z-20 flex flex-col items-center gap-2 lg:right-56 lg:left-20">
           {isTraceDrawerOpen && totalConnections > 0 && (
@@ -519,109 +593,21 @@ export function GraphCanvasInner({
                   : 'border-neutral-700 bg-[#181818] text-neutral-100',
               )}
             >
-              {connectedNeighbors.outgoing.length > 0 && (
-                <div className={connectedNeighbors.incoming.length > 0 ? 'mb-3' : undefined}>
-                  <p
-                    className={cn(
-                      'mb-1.5 text-[11px] font-semibold uppercase tracking-wider',
-                      isLight ? 'text-blue-700' : 'text-blue-400',
-                    )}
-                  >
-                    Imports ({connectedNeighbors.outgoing.length})
-                  </p>
-                  <ul role="list" className="space-y-0.5">
-                    {connectedNeighbors.outgoing.map((item) => (
-                      <li key={item.id}>
-                        <button
-                          type="button"
-                          onClick={() => onJumpToLocation(item.filePath, item.line)}
-                          className={cn(
-                            'flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left font-mono transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
-                            isLight ? 'hover:bg-neutral-100' : 'hover:bg-white/10',
-                          )}
-                        >
-                          <span className="truncate">{item.fileName}</span>
-                          <span className="flex shrink-0 items-center gap-1.5">
-                            {item.isHidden && (
-                              <span
-                                className={cn(
-                                  'inline-flex items-center gap-0.5 rounded border px-1 py-0.5 font-sans text-[11px] font-medium',
-                                  isLight
-                                    ? 'border-neutral-300 bg-neutral-100 text-neutral-700'
-                                    : 'border-neutral-700 bg-neutral-800 text-neutral-300',
-                                )}
-                              >
-                                <EyeOff className="h-2.5 w-2.5" aria-hidden="true" />
-                                Hidden
-                              </span>
-                            )}
-                            <span
-                              className={cn(
-                                'tabular-nums',
-                                isLight ? 'text-neutral-600' : 'text-neutral-400',
-                              )}
-                            >
-                              :{item.line + 1}
-                            </span>
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {connectedNeighbors.incoming.length > 0 && (
-                <div>
-                  <p
-                    className={cn(
-                      'mb-1.5 text-[11px] font-semibold uppercase tracking-wider',
-                      isLight ? 'text-emerald-700' : 'text-green-400',
-                    )}
-                  >
-                    Imported By ({connectedNeighbors.incoming.length})
-                  </p>
-                  <ul role="list" className="space-y-0.5">
-                    {connectedNeighbors.incoming.map((item) => (
-                      <li key={item.id}>
-                        <button
-                          type="button"
-                          onClick={() => onJumpToLocation(item.filePath, item.line)}
-                          className={cn(
-                            'flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left font-mono transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
-                            isLight ? 'hover:bg-neutral-100' : 'hover:bg-white/10',
-                          )}
-                        >
-                          <span className="truncate">{item.fileName}</span>
-                          <span className="flex shrink-0 items-center gap-1.5">
-                            {item.isHidden && (
-                              <span
-                                className={cn(
-                                  'inline-flex items-center gap-0.5 rounded border px-1 py-0.5 font-sans text-[11px] font-medium',
-                                  isLight
-                                    ? 'border-neutral-300 bg-neutral-100 text-neutral-700'
-                                    : 'border-neutral-700 bg-neutral-800 text-neutral-300',
-                                )}
-                              >
-                                <EyeOff className="h-2.5 w-2.5" aria-hidden="true" />
-                                Hidden
-                              </span>
-                            )}
-                            <span
-                              className={cn(
-                                'tabular-nums',
-                                isLight ? 'text-neutral-600' : 'text-neutral-400',
-                              )}
-                            >
-                              :{item.line + 1}
-                            </span>
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+              <TraceConnectionList
+                title="Imports"
+                headingClass={isLight ? 'text-blue-700' : 'text-blue-400'}
+                items={connectedNeighbors.outgoing}
+                isLight={isLight}
+                className={connectedNeighbors.incoming.length > 0 ? 'mb-3' : undefined}
+                onJumpToLocation={onJumpToLocation}
+              />
+              <TraceConnectionList
+                title="Imported By"
+                headingClass={isLight ? 'text-emerald-700' : 'text-green-400'}
+                items={connectedNeighbors.incoming}
+                isLight={isLight}
+                onJumpToLocation={onJumpToLocation}
+              />
             </div>
           )}
 

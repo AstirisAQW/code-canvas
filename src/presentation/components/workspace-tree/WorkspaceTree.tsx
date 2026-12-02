@@ -1,3 +1,4 @@
+import { useReducedMotion } from '../../../application/useReducedMotion';
 import type { WorkspaceTreeNode } from '../../../domain/types';
 import { cn } from '../../theme/cn';
 import { FileRow } from './FileRow';
@@ -22,6 +23,8 @@ export function WorkspaceTree({
   onToggleFolderHidden,
   selectedFilePath,
 }: WorkspaceTreeProps) {
+  const reducedMotion = useReducedMotion();
+
   if (tree.length === 0) {
     return (
       <p className={cn('text-sm', isLight ? 'text-neutral-600' : 'text-neutral-400')}>
@@ -40,6 +43,7 @@ export function WorkspaceTree({
               node={node}
               depth={0}
               isLight={isLight}
+              reducedMotion={reducedMotion}
               onFileSelect={onFileSelect}
               hiddenPaths={hiddenPaths}
               onToggleFileHidden={onToggleFileHidden}
@@ -51,6 +55,7 @@ export function WorkspaceTree({
               node={node}
               depth={0}
               isLight={isLight}
+              reducedMotion={reducedMotion}
               onFileSelect={onFileSelect}
               hiddenPaths={hiddenPaths}
               onToggleFileHidden={onToggleFileHidden}

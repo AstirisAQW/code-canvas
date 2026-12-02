@@ -157,10 +157,10 @@ export function EmptyState({
   }
 
   if (directoryName && fileCount === 0) {
-    const skippedCount =
-      (loadSummary?.skippedUnsupported ?? 0) +
-      (loadSummary?.skippedLarge ?? 0) +
-      (loadSummary?.readErrors ?? 0);
+    const skippedPolicyCount =
+      (loadSummary?.skippedUnsupported ?? 0) + (loadSummary?.skippedLarge ?? 0);
+    const readErrorCount = loadSummary?.readErrors ?? 0;
+    const allFailedToRead = readErrorCount > 0 && skippedPolicyCount === 0;
 
     return (
       <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6">
@@ -172,14 +172,14 @@ export function EmptyState({
           }}
         >
           <h1 className="mb-2 text-lg font-semibold" style={{ color: graphColors.emptyHeadingText }}>
-            No supported source files in &ldquo;{directoryName}&rdquo;
+            {allFailedToRead
+              ? `Could not read files in "${directoryName}"`
+              : `No supported source files in "${directoryName}"`}
           </h1>
           <p className="mb-4 text-sm leading-relaxed" style={{ color: graphColors.emptyBodyText }}>
-            {skippedCount > 0
-              ? `Skipped ${skippedCount} config, unsupported, or >512 KB files. `
-              : ''}
-            Code Canvas reads {ALLOWED_EXTENSIONS.join(', ')} source files (excluding lockfiles and
-            root configs).
+            {allFailedToRead
+              ? `Failed to read ${readErrorCount} ${readErrorCount === 1 ? 'file' : 'files'}. Check folder permissions or your connection and try again.`
+              : `${skippedPolicyCount > 0 ? `Skipped ${skippedPolicyCount} config, unsupported, or >512 KB files. ` : ''}${readErrorCount > 0 ? `${readErrorCount} ${readErrorCount === 1 ? 'file' : 'files'} could not be read. ` : ''}Code Canvas reads ${ALLOWED_EXTENSIONS.join(', ')} source files (excluding lockfiles and root configs).`}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3">
             <button

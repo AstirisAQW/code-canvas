@@ -10,6 +10,8 @@ import { SyntaxThemeProvider } from './presentation/components/SyntaxThemeProvid
 import { GraphCanvas } from './presentation/components/graph-canvas/GraphCanvas';
 import { SearchPalette } from './presentation/components/search-palette/SearchPalette';
 
+const WEBKIT_DIRECTORY_ATTRS = { webkitdirectory: '' } as Record<string, string>;
+
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
@@ -28,9 +30,23 @@ function CodeCanvasApp() {
   const [jumpAnnouncement, setJumpAnnouncement] = useState('');
   const fallbackInputRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLElement>(null);
-  const didCheckQueryRef = useRef(false);
 
   const workspace = useWorkspace();
+  const {
+    directoryName,
+    selectedFilePath,
+    undoBanner,
+    canJumpBack,
+    openFolder,
+    loadSampleData,
+    cancelLoading,
+    inspectGitHubRepo,
+    downloadGitHubRepo,
+    closeWorkspace,
+    jumpToLocation,
+    jumpBack,
+    clearSelection,
+  } = workspace;
 
   const handleAfterJump = useCallback((announcement: string) => {
     setJumpAnnouncement(announcement);
@@ -43,7 +59,8 @@ function CodeCanvasApp() {
     files: workspace.files,
     workspaceId: workspace.workspaceId,
     hiddenPaths: workspace.hiddenPaths,
-    onJumpToLocation: workspace.jumpToLocation,
+    shortcutDisabled: isGitHubModalOpen,
+    onJumpToLocation: jumpToLocation,
     onAfterJump: handleAfterJump,
   });
 
@@ -56,30 +73,36 @@ function CodeCanvasApp() {
   }, []);
 
   const handleOpenFolder = useCallback(async () => {
-    const outcome = await workspace.openFolder();
+    const outcome = await openFolder();
     if (outcome.status === 'fallback') {
       fallbackInputRef.current?.click();
     } else if (outcome.status === 'opened') {
       syncSidebarForLoad(outcome.fileCount);
     }
-  }, [syncSidebarForLoad, workspace]);
+  }, [openFolder, syncSidebarForLoad]);
 
   const handleLoadSample = useCallback(async () => {
-    const count = await workspace.loadSampleData();
+    const count = await loadSampleData();
     syncSidebarForLoad(count);
-  }, [syncSidebarForLoad, workspace]);
+  }, [loadSampleData, syncSidebarForLoad]);
 
-  const openGitHubModal = useCallback((inspection: GitHubRepoInspection | null = null) => {
-    setPendingGitHubInspection(inspection);
-    setGithubModalNonce((current) => current + 1);
-    setIsGitHubModalOpen(true);
-  }, []);
+  const openGitHubModal = useCallback(
+    (inspection: GitHubRepoInspection | null = null) => {
+      if (inspection === null) {
+        cancelLoading();
+      }
+      setPendingGitHubInspection(inspection);
+      setGithubModalNonce((current) => current + 1);
+      setIsGitHubModalOpen(true);
+    },
+    [cancelLoading],
+  );
 
   const dismissGitHubModal = useCallback(() => {
-    workspace.cancelLoading();
+    cancelLoading();
     setIsGitHubModalOpen(false);
     setPendingGitHubInspection(null);
-  }, [workspace]);
+  }, [cancelLoading]);
 
   const handleLoadGitHubSelection = useCallback(
     async (
@@ -88,64 +111,85 @@ function CodeCanvasApp() {
     ) => {
       setIsGitHubModalOpen(false);
       setPendingGitHubInspection(null);
-      const outcome = await workspace.downloadGitHubRepo(inspection, options);
+      const outcome = await downloadGitHubRepo(inspection, options);
       if (outcome.status === 'opened') {
         syncSidebarForLoad(outcome.fileCount);
       }
     },
-    [syncSidebarForLoad, workspace],
+    [downloadGitHubRepo, syncSidebarForLoad],
   );
 
-  // Auto-load a public GitHub repository when opened via shareable `?repo=owner/repo` URL.
   useEffect(() => {
-    if (didCheckQueryRef.current) return;
-    didCheckQueryRef.current = true;
-
     const initialTarget = parseGitHubQueryParams(window.location.search);
     if (!initialTarget) return;
 
+    const controller = new AbortController();
     void (async () => {
-      const outcome = await workspace.inspectGitHubRepo(initialTarget, {
+      const outcome = await inspectGitHubRepo(initialTarget, {
         showGlobalError: true,
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
+
       if (outcome.status === 'needs_narrowing') {
         openGitHubModal(outcome.inspection);
       } else if (outcome.status === 'ready') {
-        const result = await workspace.downloadGitHubRepo(outcome.inspection, {
+        const result = await downloadGitHubRepo(outcome.inspection, {
           subpath: outcome.inspection.initialSubpath,
+          signal: controller.signal,
         });
-        if (result.status === 'opened') {
+        if (!controller.signal.aborted && result.status === 'opened') {
           syncSidebarForLoad(result.fileCount);
         }
       }
     })();
-  }, [openGitHubModal, syncSidebarForLoad, workspace]);
+
+    return () => controller.abort();
+  }, [downloadGitHubRepo, inspectGitHubRepo, openGitHubModal, syncSidebarForLoad]);
 
   const handleCloseWorkspace = useCallback(() => {
     setIsTraceDrawerOpen(false);
-    workspace.closeWorkspace(syncSidebarForLoad);
+    closeWorkspace(syncSidebarForLoad);
     setIsSidebarOpen(false);
-  }, [syncSidebarForLoad, workspace]);
+  }, [closeWorkspace, syncSidebarForLoad]);
 
   const handleSidebarFileSelect = useCallback(
     (filePath: string) => {
-      workspace.jumpToLocation(filePath);
+      jumpToLocation(filePath);
       if (window.innerWidth < 768) {
         setIsSidebarOpen(false);
       }
     },
-    [workspace],
+    [jumpToLocation],
   );
 
   const handleClearSelection = useCallback(() => {
     setIsTraceDrawerOpen(false);
-    workspace.clearSelection();
-  }, [workspace]);
+    clearSelection();
+  }, [clearSelection]);
 
-  const effectiveTraceDrawerOpen = isTraceDrawerOpen && workspace.selectedFilePath !== null;
+  const effectiveTraceDrawerOpen = isTraceDrawerOpen && selectedFilePath !== null;
 
-  // Single coordinated global keyboard handler so Escape closes strictly one
-  // layer at a time (Legend -> mobile Sidebar -> Trace drawer -> locked focus).
+  const closeTopmostOverlay = useCallback((): boolean => {
+    if (isLegendOpen) {
+      setIsLegendOpen(false);
+      return true;
+    }
+    if (isSidebarOpen && window.innerWidth < 768) {
+      setIsSidebarOpen(false);
+      return true;
+    }
+    if (effectiveTraceDrawerOpen) {
+      setIsTraceDrawerOpen(false);
+      return true;
+    }
+    if (selectedFilePath) {
+      handleClearSelection();
+      return true;
+    }
+    return false;
+  }, [effectiveTraceDrawerOpen, handleClearSelection, isLegendOpen, isSidebarOpen, selectedFilePath]);
+
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (isGitHubModalOpen) return;
@@ -153,7 +197,7 @@ function CodeCanvasApp() {
       if (
         (event.metaKey || event.ctrlKey) &&
         event.key.toLowerCase() === 'b' &&
-        workspace.directoryName !== null
+        directoryName !== null
       ) {
         event.preventDefault();
         setIsSidebarOpen((open) => !open);
@@ -165,12 +209,12 @@ function CodeCanvasApp() {
         !event.shiftKey &&
         !event.altKey &&
         event.key.toLowerCase() === 'z' &&
-        workspace.undoBanner &&
+        undoBanner &&
         !searchPalette.isOpen &&
         !isEditableElement(event.target)
       ) {
         event.preventDefault();
-        workspace.undoBanner.onUndo();
+        undoBanner.onUndo();
         return;
       }
 
@@ -179,12 +223,12 @@ function CodeCanvasApp() {
         !event.ctrlKey &&
         !event.metaKey &&
         event.key === 'ArrowLeft' &&
-        workspace.canJumpBack &&
+        canJumpBack &&
         !searchPalette.isOpen &&
         !isEditableElement(event.target)
       ) {
         event.preventDefault();
-        workspace.jumpBack();
+        jumpBack();
         return;
       }
 
@@ -193,7 +237,7 @@ function CodeCanvasApp() {
         !event.ctrlKey &&
         !event.metaKey &&
         !event.altKey &&
-        workspace.selectedFilePath &&
+        selectedFilePath &&
         !searchPalette.isOpen &&
         !isEditableElement(event.target)
       ) {
@@ -215,33 +259,22 @@ function CodeCanvasApp() {
         return;
       }
 
-      if (event.key === 'Escape' && !searchPalette.isOpen) {
-        if (isLegendOpen) {
-          event.preventDefault();
-          setIsLegendOpen(false);
-        } else if (isSidebarOpen && window.innerWidth < 768) {
-          event.preventDefault();
-          setIsSidebarOpen(false);
-        } else if (effectiveTraceDrawerOpen) {
-          event.preventDefault();
-          setIsTraceDrawerOpen(false);
-        } else if (workspace.selectedFilePath) {
-          event.preventDefault();
-          handleClearSelection();
-        }
+      if (event.key === 'Escape' && !searchPalette.isOpen && closeTopmostOverlay()) {
+        event.preventDefault();
       }
     }
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
-    effectiveTraceDrawerOpen,
-    handleClearSelection,
+    canJumpBack,
+    closeTopmostOverlay,
+    directoryName,
     isGitHubModalOpen,
-    isLegendOpen,
-    isSidebarOpen,
+    jumpBack,
     searchPalette.isOpen,
-    workspace,
+    selectedFilePath,
+    undoBanner,
   ]);
 
   return (
@@ -254,8 +287,7 @@ function CodeCanvasApp() {
         ref={fallbackInputRef}
         type="file"
         multiple
-        // Non-standard directory picker attribute supported by Firefox, Safari, and Chromium.
-        {...({ webkitdirectory: '' } as Record<string, string>)}
+        {...WEBKIT_DIRECTORY_ATTRS}
         className="hidden"
         aria-hidden="true"
         tabIndex={-1}
@@ -269,6 +301,7 @@ function CodeCanvasApp() {
       />
 
       <Sidebar
+        workspaceId={workspace.workspaceId}
         directoryName={workspace.directoryName}
         files={workspace.files}
         loading={workspace.loading}
@@ -340,6 +373,7 @@ function CodeCanvasApp() {
         selectedFilePath={workspace.selectedFilePath}
         onSelectionChange={workspace.handleGraphSelectionChange}
         relayoutNonce={workspace.relayoutNonce}
+        skipAutoLayout={workspace.skipAutoLayout}
         pendingLayoutUpdate={workspace.pendingLayoutUpdate}
         onRelayout={workspace.relayoutNodes}
         onRelayoutSilently={workspace.relayoutSilently}
@@ -347,6 +381,7 @@ function CodeCanvasApp() {
         onClearPendingLayoutUpdate={workspace.clearPendingLayoutUpdate}
         areAllCollapsed={workspace.areAllCollapsed}
         onToggleCollapseAll={workspace.toggleCollapseAll}
+        onExpandAll={workspace.expandAllNodes}
         canSearch={searchPalette.canSearch}
         onOpenSearch={searchPalette.open}
       />

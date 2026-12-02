@@ -72,7 +72,6 @@ export function CanvasToolbar({
   return (
     <>
       <Panel position="top-left" className="m-4 flex flex-wrap items-center gap-2">
-        {/* Group 1: Sidebar open + Search (only when workspace is loaded and sidebar is closed) */}
         {!isSidebarOpen && directoryName && (
           <div
             className="flex divide-x overflow-hidden rounded-lg border shadow-md"
@@ -115,7 +114,6 @@ export function CanvasToolbar({
           </div>
         )}
 
-        {/* Group 2: Cohesive graph actions with concise desktop labels */}
         {canSearch && (
           <div
             className="flex divide-x overflow-hidden rounded-lg border shadow-md"
@@ -150,7 +148,6 @@ export function CanvasToolbar({
           </div>
         )}
 
-        {/* Compact Orientation HUD when sidebar is closed (hidden-files trigger stays visible on mobile too) */}
         {!isSidebarOpen && directoryName && fileCount > 0 && (
           <div
             className={cn(
@@ -189,7 +186,6 @@ export function CanvasToolbar({
         )}
       </Panel>
 
-      {/* Permanent top-right utility anchor: Theme toggle + Legend (?) */}
       <Panel position="top-right" className="m-4">
         <div className="relative" ref={legendRef}>
           <div

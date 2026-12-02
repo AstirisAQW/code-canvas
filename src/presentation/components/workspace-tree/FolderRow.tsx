@@ -9,6 +9,7 @@ interface FolderRowProps {
   node: WorkspaceTreeNode;
   depth: number;
   isLight: boolean;
+  reducedMotion: boolean;
   onFileSelect: (filePath: string) => void;
   hiddenPaths: Set<string>;
   onToggleFileHidden: (filePath: string) => void;
@@ -25,6 +26,7 @@ export function FolderRow({
   node,
   depth,
   isLight,
+  reducedMotion,
   onFileSelect,
   hiddenPaths,
   onToggleFileHidden,
@@ -132,6 +134,7 @@ export function FolderRow({
                 node={child}
                 depth={depth + 1}
                 isLight={isLight}
+                reducedMotion={reducedMotion}
                 onFileSelect={onFileSelect}
                 hiddenPaths={hiddenPaths}
                 onToggleFileHidden={onToggleFileHidden}
@@ -143,6 +146,7 @@ export function FolderRow({
                 node={child}
                 depth={depth + 1}
                 isLight={isLight}
+                reducedMotion={reducedMotion}
                 onFileSelect={onFileSelect}
                 hiddenPaths={hiddenPaths}
                 onToggleFileHidden={onToggleFileHidden}

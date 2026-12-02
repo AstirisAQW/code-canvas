@@ -21,9 +21,10 @@ const LIGHT_FILE_TYPE_COLORS: Record<string, string> = {
 };
 
 export function getFileColor(name: string, isLight = false): string {
+  const lower = name.toLowerCase();
   const palette = isLight ? LIGHT_FILE_TYPE_COLORS : DARK_FILE_TYPE_COLORS;
   for (const [extension, colorClass] of Object.entries(palette)) {
-    if (name.endsWith(extension)) return colorClass;
+    if (lower.endsWith(extension)) return colorClass;
   }
   return isLight ? 'text-neutral-600' : 'text-neutral-400';
 }

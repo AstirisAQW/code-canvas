@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
 import { Eye, EyeOff, FileCode2 } from 'lucide-react';
-import { useReducedMotion } from '../../../application/useReducedMotion';
 import type { WorkspaceTreeNode } from '../../../domain/types';
 import { cn } from '../../theme/cn';
 import { getFileColor } from '../../theme/fileTypeColors';
@@ -9,6 +8,7 @@ interface FileRowProps {
   node: WorkspaceTreeNode;
   depth: number;
   isLight: boolean;
+  reducedMotion: boolean;
   onFileSelect: (filePath: string) => void;
   hiddenPaths: Set<string>;
   onToggleFileHidden: (filePath: string) => void;
@@ -19,13 +19,13 @@ export function FileRow({
   node,
   depth,
   isLight,
+  reducedMotion,
   onFileSelect,
   hiddenPaths,
   onToggleFileHidden,
   selectedFilePath,
 }: FileRowProps) {
   const rowRef = useRef<HTMLLIElement>(null);
-  const reducedMotion = useReducedMotion();
   const isSelected = node.path === selectedFilePath;
   const isHidden = hiddenPaths.has(node.path);
 

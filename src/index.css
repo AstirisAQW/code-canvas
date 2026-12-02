@@ -43,7 +43,6 @@
   background-color: #a1a1aa;
 }
 
-/* Harmonize stock React Flow Controls with CanvasToolbar chrome. */
 .react-flow__controls {
   border-radius: 0.5rem;
   overflow: hidden;
@@ -78,7 +77,6 @@
   background-color: #f4f4f5 !important;
 }
 
-/* Keep React Flow's attribution link legible at >=11px without removing it. */
 .react-flow__attribution {
   font-size: 11px !important;
 }

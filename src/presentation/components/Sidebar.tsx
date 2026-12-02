@@ -11,6 +11,7 @@ import { GitHubMark } from './GitHubRepoModal';
 import { WorkspaceTree } from './workspace-tree/WorkspaceTree';
 
 interface SidebarProps {
+  workspaceId: number;
   directoryName: string | null;
   files: FileNodeData[];
   loading: boolean;
@@ -31,6 +32,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({
+  workspaceId,
   directoryName,
   files,
   loading,
@@ -185,10 +187,11 @@ export function Sidebar({
                     <button
                       type="button"
                       onClick={onCloseWorkspace}
+                      disabled={loading}
                       title="Close workspace"
                       aria-label="Close workspace"
                       className={cn(
-                        'rounded p-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
+                        'rounded p-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50',
                         isLight
                           ? 'text-neutral-600 hover:bg-neutral-200 hover:text-neutral-900'
                           : 'text-neutral-300 hover:bg-neutral-800 hover:text-white',
@@ -267,6 +270,7 @@ export function Sidebar({
 
               <div className="min-h-0 flex-1">
                 <WorkspaceTree
+                  key={workspaceId}
                   tree={workspaceTree}
                   isLight={isLight}
                   onFileSelect={onFileSelect}

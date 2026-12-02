@@ -18,7 +18,7 @@ function readInitialTheme(): ThemeMode {
       return stored;
     }
   } catch {
-    // Ignore storage access errors in restricted contexts.
+    return 'dark';
   }
   return 'dark';
 }
@@ -39,22 +39,13 @@ function getLineNumberColor(theme: PrismTheme, mode: ThemeMode): string {
 export function SyntaxThemeProvider({ children }: { children: ReactNode }) {
   const [themeName, setThemeNameState] = useState<ThemeMode>(readInitialTheme);
 
-  const setThemeName = useCallback((nextTheme: ThemeMode) => {
-    setThemeNameState(nextTheme);
-    try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
-    } catch {
-      // Ignore storage persistence errors.
-    }
-  }, []);
-
   const toggleTheme = useCallback(() => {
     setThemeNameState((current) => {
       const next: ThemeMode = current === 'dark' ? 'light' : 'dark';
       try {
         window.localStorage.setItem(THEME_STORAGE_KEY, next);
       } catch {
-        // Ignore storage persistence errors.
+        return next;
       }
       return next;
     });
@@ -64,14 +55,13 @@ export function SyntaxThemeProvider({ children }: { children: ReactNode }) {
     const syntaxTheme = SYNTAX_THEME_STYLES[themeName];
     return {
       themeName,
-      setThemeName,
       toggleTheme,
       syntaxTheme,
       codeBackground: getCodeBackground(syntaxTheme),
       lineNumberColor: getLineNumberColor(syntaxTheme, themeName),
       graphColors: GRAPH_THEME_COLORS[themeName],
     };
-  }, [setThemeName, themeName, toggleTheme]);
+  }, [themeName, toggleTheme]);
 
   return <SyntaxThemeContext.Provider value={value}>{children}</SyntaxThemeContext.Provider>;
 }
