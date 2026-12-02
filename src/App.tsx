@@ -1,36 +1,23 @@
-import { useCallback, useState } from 'react';
-import { addEdge, type Connection, type Edge } from '@xyflow/react';
-import { Sidebar } from './components/Sidebar';
-import { GraphCanvas } from './components/graph-canvas/GraphCanvas';
-import { SyntaxThemeProvider } from './hooks/useSyntaxTheme';
-import { useWorkspace } from './hooks/useWorkspace';
-import type { UiMode } from './types';
+import { useState } from 'react';
+import { useSearchPalette } from './application/useSearchPalette';
+import { useWorkspace } from './application/useWorkspace';
+import type { UiMode } from './domain/types';
+import { Sidebar } from './presentation/components/Sidebar';
+import { SyntaxThemeProvider } from './presentation/components/SyntaxThemeProvider';
+import { GraphCanvas } from './presentation/components/graph-canvas/GraphCanvas';
+import { SearchPalette } from './presentation/components/search-palette/SearchPalette';
 
 export default function App() {
   const [uiMode, setUiMode] = useState<UiMode>('dark');
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
-  const [focusNodePath, setFocusNodePath] = useState<string | null>(null);
-  const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
 
   const workspace = useWorkspace();
-
-  const onConnect = useCallback(
-    (connection: Edge | Connection) => workspace.setEdges((currentEdges) => addEdge(connection, currentEdges)),
-    [workspace],
-  );
-
-  const handleFileSelect = useCallback(
-    (filePath: string) => {
-      setFocusNodePath(filePath);
-      setSelectedFilePath(filePath);
-      workspace.selectFile(filePath);
-    },
-    [workspace],
-  );
-
-  const handleGraphSelectionChange = useCallback((filePaths: string[]) => {
-    setSelectedFilePath(filePaths[0] ?? null);
-  }, []);
+  const searchPalette = useSearchPalette({
+    files: workspace.files,
+    workspaceKey: workspace.directoryName,
+    hiddenPaths: workspace.hiddenPaths,
+    onJumpToLocation: workspace.jumpToLocation,
+  });
 
   return (
     <SyntaxThemeProvider>
@@ -44,10 +31,11 @@ export default function App() {
           loadingProgress={workspace.loadingProgress}
           isOpen={isSidebarOpen}
           onOpenFolder={workspace.openFolder}
-          onFileSelect={handleFileSelect}
+          onOpenSearch={searchPalette.open}
+          onFileSelect={(filePath) => workspace.jumpToLocation(filePath)}
           hiddenPaths={workspace.hiddenPaths}
           onToggleFileHidden={workspace.toggleFileHidden}
-          selectedFilePath={selectedFilePath}
+          selectedFilePath={workspace.selectedFilePath}
         />
         <GraphCanvas
           key={workspace.directoryName ?? 'empty'}
@@ -55,16 +43,18 @@ export default function App() {
           edges={workspace.edges}
           onNodesChange={workspace.onNodesChange}
           onEdgesChange={workspace.onEdgesChange}
-          onConnect={onConnect}
-          isSidebarOpen={isSidebarOpen}
+          onConnect={workspace.onConnect}
           onToggleSidebar={() => setIsSidebarOpen((value) => !value)}
           showEmptyState={!workspace.directoryName && !workspace.loading}
           onLoadSample={workspace.loadSampleData}
-          focusNodePath={focusNodePath}
-          onFocusComplete={() => setFocusNodePath(null)}
-          onSelectionChange={handleGraphSelectionChange}
+          focusRequest={workspace.focusRequest}
+          onFocusComplete={workspace.clearFocusRequest}
+          onSelectionChange={workspace.handleGraphSelectionChange}
           onRelayout={workspace.relayoutNodes}
+          canSearch={searchPalette.canSearch}
+          onOpenSearch={searchPalette.open}
         />
+        <SearchPalette controller={searchPalette} uiMode={uiMode} />
       </div>
     </SyntaxThemeProvider>
   );
