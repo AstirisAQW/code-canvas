@@ -5,6 +5,9 @@ interface FileNodeConnectionHandlesProps {
   connections: NodeConnections;
   collapsed: boolean;
   nodeBackground: string;
+  importHandleColor: string;
+  exportHandleColor: string;
+  headerHeight: number;
   paddingTop: number;
   lineHeight: number;
 }
@@ -13,9 +16,14 @@ export function FileNodeConnectionHandles({
   connections,
   collapsed,
   nodeBackground,
+  importHandleColor,
+  exportHandleColor,
+  headerHeight,
   paddingTop,
   lineHeight,
 }: FileNodeConnectionHandlesProps) {
+  const collapsedTop = -headerHeight / 2;
+
   return (
     <>
       {connections.imports.map((lineIndex) => (
@@ -25,11 +33,12 @@ export function FileNodeConnectionHandles({
           type="source"
           position={Position.Right}
           style={{
-            top: collapsed ? 0 : paddingTop + lineIndex * lineHeight + lineHeight / 2,
+            top: collapsed ? collapsedTop : paddingTop + lineIndex * lineHeight + lineHeight / 2,
             borderColor: nodeBackground,
+            backgroundColor: importHandleColor,
             opacity: collapsed ? 0 : 1,
           }}
-          className="h-2! w-2! border-2! bg-blue-400!"
+          className="h-2! w-2! border-2!"
         />
       ))}
 
@@ -40,11 +49,12 @@ export function FileNodeConnectionHandles({
           type="target"
           position={Position.Left}
           style={{
-            top: collapsed ? 0 : paddingTop + lineIndex * lineHeight + lineHeight / 2,
+            top: collapsed ? collapsedTop : paddingTop + lineIndex * lineHeight + lineHeight / 2,
             borderColor: nodeBackground,
+            backgroundColor: exportHandleColor,
             opacity: collapsed ? 0 : 1,
           }}
-          className="h-2! w-2! border-2! bg-green-400!"
+          className="h-2! w-2! border-2!"
         />
       ))}
     </>

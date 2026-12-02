@@ -7,7 +7,6 @@ interface FileNodeBodyProps {
   syntaxTheme: PrismTheme;
   codeBackground: string;
   lineNumberColor: string;
-  themeName: string;
   paddingTop: number;
   lineHeight: number;
 }
@@ -17,32 +16,49 @@ export function FileNodeBody({
   syntaxTheme,
   codeBackground,
   lineNumberColor,
-  themeName,
   paddingTop,
   lineHeight,
 }: FileNodeBodyProps) {
+  const handleWheel = (event: React.WheelEvent<HTMLDivElement>) => {
+    const isHorizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY) || event.shiftKey;
+    if (!isHorizontal) return;
+    const pre = event.currentTarget.querySelector('pre');
+    if (pre && pre.scrollWidth > pre.clientWidth) {
+      event.stopPropagation();
+    }
+  };
+
   return (
-    <SyntaxHighlighter
-      key={themeName}
-      language={file.language}
-      style={syntaxTheme}
-      customStyle={{
-        margin: 0,
-        padding: `${paddingTop}px 1rem`,
-        background: codeBackground,
-        backgroundColor: codeBackground,
-        fontSize: '12px',
-        lineHeight: `${lineHeight}px`,
-      }}
-      showLineNumbers
-      lineNumberStyle={{
-        minWidth: '3em',
-        paddingRight: '1em',
-        color: lineNumberColor,
-        textAlign: 'right',
-      }}
-    >
-      {file.content}
-    </SyntaxHighlighter>
+    <div onWheel={handleWheel}>
+      <SyntaxHighlighter
+        language={file.language}
+        style={syntaxTheme}
+        className="custom-scrollbar"
+        customStyle={{
+          margin: 0,
+          padding: `${paddingTop}px 1rem`,
+          background: codeBackground,
+          backgroundColor: codeBackground,
+          fontFamily: 'var(--font-mono)',
+          fontSize: '12px',
+          lineHeight: `${lineHeight}px`,
+        }}
+        codeTagProps={{
+          style: {
+            fontFamily: 'var(--font-mono)',
+          },
+        }}
+        showLineNumbers
+        lineNumberStyle={{
+          minWidth: '3em',
+          paddingRight: '1em',
+          color: lineNumberColor,
+          textAlign: 'right',
+          fontFamily: 'var(--font-mono)',
+        }}
+      >
+        {file.content}
+      </SyntaxHighlighter>
+    </div>
   );
 }
