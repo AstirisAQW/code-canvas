@@ -52,11 +52,6 @@ function toFlowEdges(edges: DependencyEdge[]): DependencyFlowEdge[] {
   }));
 }
 
-/**
- * Translates pure workspace files and domain dependency edges into positioned
- * React Flow nodes and quiet directional edges. Large workspaces start
- * collapsed so the initial canvas stays scannable.
- */
 export function buildFlowGraph(
   files: FileNodeData[],
   onToggleCollapse: (filePath: string) => void,
@@ -108,19 +103,11 @@ export function buildFlowGraph(
   return { nodes, edges: toFlowEdges(domainEdges), autoCollapsed };
 }
 
-/**
- * Applies theme-aware edge colors, directional arrowheads, and focus
- * spotlighting. Outgoing imports use solid strokes; incoming importers use a
- * dashed pattern so direction is distinguishable without relying on color
- * alone. Respects `prefers-reduced-motion`.
- */
-export function applyGraphFocusStyling(
-  nodes: FileFlowNode[],
+export function styleFocusEdges(
   edges: DependencyFlowEdge[],
   activeNodeId: string | null,
   graphColors: GraphThemeColors,
-  reducedMotion: boolean,
-): { nodes: FileFlowNode[]; edges: DependencyFlowEdge[] } {
+): { edges: DependencyFlowEdge[]; connectedIds: Set<string> | null } {
   const quietStyle = {
     stroke: graphColors.edgeQuiet,
     strokeWidth: 1.5,
@@ -135,16 +122,13 @@ export function applyGraphFocusStyling(
   };
 
   if (!activeNodeId) {
-    const resetNodes = nodes.map((node) =>
-      node.data.dimmed ? { ...node, data: { ...node.data, dimmed: false } } : node,
-    );
     const quietEdges = edges.map((edge) => ({
       ...edge,
       animated: false,
       style: quietStyle,
       markerEnd: quietMarker,
     }));
-    return { nodes: resetNodes, edges: quietEdges };
+    return { edges: quietEdges, connectedIds: null };
   }
 
   const outgoingStyle = {
@@ -185,7 +169,7 @@ export function applyGraphFocusStyling(
       connectedIds.add(edge.target);
       return {
         ...edge,
-        animated: !reducedMotion,
+        animated: false,
         style: outgoingStyle,
         markerEnd: outgoingMarker,
       };
@@ -194,7 +178,7 @@ export function applyGraphFocusStyling(
       connectedIds.add(edge.source);
       return {
         ...edge,
-        animated: !reducedMotion,
+        animated: false,
         style: incomingStyle,
         markerEnd: incomingMarker,
       };
@@ -207,20 +191,33 @@ export function applyGraphFocusStyling(
     };
   });
 
-  const styledNodes = nodes.map((node) => {
-    const shouldDim = !connectedIds.has(node.id);
-    if (node.data.dimmed === shouldDim) return node;
-    return { ...node, data: { ...node.data, dimmed: shouldDim } };
-  });
-
-  return { nodes: styledNodes, edges: styledEdges };
+  return { edges: styledEdges, connectedIds };
 }
 
-/**
- * Shifts only visible nodes positioned below `changedNodeId` in the same visual
- * column by `heightDelta`, preserving all user-dragged clusters elsewhere on
- * the canvas when toggling a single card's collapse state.
- */
+export function applyNodeDimming(
+  nodes: FileFlowNode[],
+  connectedIds: Set<string> | null,
+): FileFlowNode[] {
+  if (!connectedIds) {
+    let anyChanged = false;
+    const reset = nodes.map((node) => {
+      if (!node.data.dimmed) return node;
+      anyChanged = true;
+      return { ...node, data: { ...node.data, dimmed: false } };
+    });
+    return anyChanged ? reset : nodes;
+  }
+
+  let anyChanged = false;
+  const dimmedNodes = nodes.map((node) => {
+    const shouldDim = !connectedIds.has(node.id);
+    if (node.data.dimmed === shouldDim) return node;
+    anyChanged = true;
+    return { ...node, data: { ...node.data, dimmed: shouldDim } };
+  });
+  return anyChanged ? dimmedNodes : nodes;
+}
+
 export function shiftColumnNodesBelow(
   nodes: FileFlowNode[],
   changedNodeId: string,
@@ -245,11 +242,6 @@ export function shiftColumnNodesBelow(
   });
 }
 
-/**
- * Re-arranges nodes column by column using actual rendered sizes reported by
- * React Flow's ResizeObserver. Hidden nodes are skipped when stacking so hiding
- * a file closes the gap it left behind.
- */
 export function relayoutByMeasuredSize(nodes: FileFlowNode[]): FileFlowNode[] {
   const layerGroups = new Map<number, FileFlowNode[]>();
 
@@ -288,4 +280,55 @@ export function relayoutByMeasuredSize(nodes: FileFlowNode[]): FileFlowNode[] {
     ...node,
     position: positions.get(node.id) ?? node.position,
   }));
+}
+
+export function setAllNodesCollapsed(nodes: FileFlowNode[], collapsed: boolean): FileFlowNode[] {
+  let anyChanged = false;
+  const nextNodes = nodes.map((node) => {
+    if (node.data.collapsed === collapsed) return node;
+    anyChanged = true;
+    return { ...node, data: { ...node.data, collapsed } };
+  });
+  return anyChanged ? nextNodes : nodes;
+}
+
+export function applyNavigationTarget(
+  nodes: FileFlowNode[],
+  filePath: string,
+  line?: number,
+): FileFlowNode[] {
+  const isLineJump = line !== undefined;
+  let anyChanged = false;
+
+  const nextNodes = nodes.map((node) => {
+    const isTarget = node.id === filePath;
+    const nextHighlightedLine = isTarget && isLineJump ? line : null;
+    const nextCollapsed = isTarget ? false : node.data.collapsed;
+    const nextHidden = isTarget ? false : Boolean(node.hidden);
+    const currentHidden = Boolean(node.hidden);
+    const currentSelected = Boolean(node.selected);
+
+    if (
+      currentHidden === nextHidden &&
+      currentSelected === isTarget &&
+      node.data.collapsed === nextCollapsed &&
+      node.data.highlightedLine === nextHighlightedLine
+    ) {
+      return node;
+    }
+
+    anyChanged = true;
+    return {
+      ...node,
+      hidden: nextHidden,
+      selected: isTarget,
+      data: {
+        ...node.data,
+        collapsed: nextCollapsed,
+        highlightedLine: nextHighlightedLine,
+      },
+    };
+  });
+
+  return anyChanged ? nextNodes : nodes;
 }
