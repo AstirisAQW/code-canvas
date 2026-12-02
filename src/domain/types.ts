@@ -27,6 +27,8 @@ export interface WorkspaceTreeNode {
 
 export type ThemeMode = 'dark' | 'light';
 
+export type WorkspaceSource = 'local' | 'github' | 'sample';
+
 export interface LoadingProgress {
   phase: 'reading' | 'parsing' | 'layout';
   current: number;
