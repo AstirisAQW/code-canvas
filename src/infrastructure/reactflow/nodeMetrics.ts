@@ -4,7 +4,7 @@
  * land on the exact pixel row rendered by SyntaxHighlighter.
  */
 export const FILE_NODE_METRICS = {
-  headerHeight: 45,
+  headerHeight: 47,
   paddingTop: 16,
   lineHeight: 18,
 } as const;
