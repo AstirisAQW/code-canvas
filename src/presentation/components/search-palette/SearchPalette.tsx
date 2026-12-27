@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Search, X } from 'lucide-react';
+import { useCloseOnEscape } from '../../../application/useCloseOnEscape';
 import type { SearchPaletteController } from '../../../application/useSearchPalette';
 import { useSyntaxTheme } from '../../../application/useSyntaxTheme';
 import { MIN_CODE_QUERY_LENGTH } from '../../../domain/search/searchEngine';
@@ -42,7 +43,6 @@ export function SearchPalette({ controller }: SearchPaletteProps) {
     close,
     setQuery,
     setActiveTab,
-    cycleTab,
     moveSelection,
     setActiveIndex,
     selectResult,
@@ -57,18 +57,7 @@ export function SearchPalette({ controller }: SearchPaletteProps) {
     input.select();
   }, [isOpen, openNonce]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    function handleWindowKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        close();
-      }
-    }
-
-    window.addEventListener('keydown', handleWindowKeyDown);
-    return () => window.removeEventListener('keydown', handleWindowKeyDown);
-  }, [close, isOpen]);
+  useCloseOnEscape(close, isOpen);
 
   if (!isOpen) return null;
 
@@ -91,12 +80,6 @@ export function SearchPalette({ controller }: SearchPaletteProps) {
         inputRef.current?.focus();
       }
       moveSelection(event.key === 'ArrowDown' ? 1 : -1);
-      return;
-    }
-
-    if (event.ctrlKey && event.key === 'Tab') {
-      event.preventDefault();
-      cycleTab(event.shiftKey ? -1 : 1);
       return;
     }
 
@@ -339,7 +322,7 @@ export function SearchPalette({ controller }: SearchPaletteProps) {
                           isActive={itemIndex === activeIndex}
                           isLight={isLight}
                           onSelect={selectResult}
-                          onMouseEnter={() => setActiveIndex(itemIndex)}
+                          onMouseMove={() => setActiveIndex(itemIndex)}
                         />
                       );
                     })}
@@ -364,9 +347,6 @@ export function SearchPalette({ controller }: SearchPaletteProps) {
             </span>
             <span>
               <kbd className="font-mono">↵</kbd> Jump
-            </span>
-            <span>
-              <kbd className="font-mono">Ctrl+Tab</kbd> Filters
             </span>
             <span>
               <kbd className="font-mono">Esc</kbd> Close

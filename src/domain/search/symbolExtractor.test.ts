@@ -181,4 +181,57 @@ describe('extractSymbols', () => {
       ['@keyframes pulse-line', 'selector', 10],
     ]);
   });
+
+  it('finds nested generics, typed and multi-line arrows, and generators', () => {
+    const content = [
+      'type A<T extends Record<string, B>> = T;',
+      'const typed: (a: string) => void = () => {};',
+      'const multi = (',
+      '  a: string,',
+      '): string => a;',
+      'const notAFunction = (',
+      '  1 + 2',
+      ');',
+      'function *gen() {}',
+    ].join('\n');
+    const symbols = extractSymbols({ name: 'a.ts', path: '/a.ts', language: 'typescript', content });
+    expect(symbols.map((s) => [s.name, s.kind, s.line])).toEqual([
+      ['A', 'type', 0],
+      ['typed', 'function', 1],
+      ['multi', 'function', 2],
+      ['gen', 'function', 8],
+    ]);
+  });
+
+  it('lists every name of a destructured export', () => {
+    const content = [
+      'export const { inc, dec: down = 1, ...rest } = slice.actions;',
+      'export const [',
+      '  first,',
+      '] = list;',
+      'const { hidden } = slice;',
+    ].join('\n');
+    const symbols = extractSymbols({ name: 'a.ts', path: '/a.ts', language: 'typescript', content });
+    expect(symbols.map((s) => [s.name, s.kind, s.line])).toEqual([
+      ['inc', 'const', 0],
+      ['down', 'const', 0],
+      ['rest', 'const', 0],
+      ['first', 'const', 1],
+    ]);
+  });
+
+  it('keeps # in a heading name but drops closing marks', () => {
+    const content = '## C#\n## Title ##';
+    const symbols = extractSymbols({ name: 'a.md', path: '/a.md', language: 'markdown', content });
+    expect(symbols.map((symbol) => symbol.name)).toEqual(['C#', 'Title']);
+  });
+
+  it.each([
+    ['a.ts', 'const a: ' + ' '.repeat(200_000) + 'b'],
+    ['a.md', '# a' + ' '.repeat(200_000) + 'b'],
+  ])('reads a hostile %s quickly', (name, content) => {
+    const start = performance.now();
+    extractSymbols({ name, path: `/${name}`, language: 'typescript', content });
+    expect(performance.now() - start).toBeLessThan(4000);
+  });
 });

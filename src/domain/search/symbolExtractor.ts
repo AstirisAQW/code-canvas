@@ -1,4 +1,4 @@
-import { stripCommentsPreservingLines } from '../graph/importParser';
+import { extractDestructuredNames, stripCommentsPreservingLines } from '../graph/importParser';
 import type { FileNodeData, IndexedSymbol, SymbolKind } from '../types';
 
 const JS_TS_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx']);
@@ -53,7 +53,7 @@ function extractJsTsSymbols(file: FileNodeData, isJsx: boolean): IndexedSymbol[]
     };
 
     const fnMatch = trimmed.match(
-      /^(export\s+)?(default\s+)?(async\s+)?function\s*\*?\s+([A-Za-z_$][\w$]*)/,
+      /^(export\s+)?(default\s+)?(async\s+)?function(?:\s*\*\s*|\s+)([A-Za-z_$][\w$]*)/,
     );
     if (fnMatch) {
       const exported = Boolean(fnMatch[1]);
@@ -77,7 +77,7 @@ function extractJsTsSymbols(file: FileNodeData, isJsx: boolean): IndexedSymbol[]
       continue;
     }
 
-    const typeMatch = trimmed.match(/^(export\s+)?type\s+([A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*=/);
+    const typeMatch = trimmed.match(/^(export\s+)?type\s+([A-Za-z_$][\w$]*)\s*[<=]/);
     if (typeMatch) {
       pushSymbol(typeMatch[2], 'type', Boolean(typeMatch[1]));
       continue;
@@ -89,14 +89,26 @@ function extractJsTsSymbols(file: FileNodeData, isJsx: boolean): IndexedSymbol[]
       continue;
     }
 
+    if (/^export\s+(?:const|let|var)\s*[{[]/.test(trimmed)) {
+      // The names can continue on the next lines.
+      const statement = cleanedLines.slice(lineIndex, lineIndex + 100).join('\n');
+      const pattern = statement.match(/^[^{[]*([{[][^;]*?[}\]])\s*(?::[^=;]*)?=(?!=)/)?.[1] ?? '';
+      for (const name of extractDestructuredNames(pattern)) pushSymbol(name, 'const', true);
+      continue;
+    }
+
     const varMatch = trimmed.match(
-      /^(export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)(?:\s*:\s*[^=]+)?\s*=\s*(.*)$/,
+      /^(export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)(?:\s*:(?:=>|[^=])+|\s*)=(?!>)\s*(.*)$/,
     );
     if (varMatch) {
       const exported = Boolean(varMatch[1]);
       const name = varMatch[2];
       const rhs = varMatch[3] ?? '';
-      const fnLike = isFunctionLikeInitializer(rhs);
+      // `const fn = (` with the parameters on the next lines.
+      const opensMultilineArrow =
+        rhs === '(' &&
+        /^\).*=>/.test(cleanedLines.slice(lineIndex + 1).find((line) => /^\S/.test(line)) ?? '');
+      const fnLike = opensMultilineArrow || isFunctionLikeInitializer(rhs);
 
       if (fnLike) {
         const kind: SymbolKind = isJsx && isPascalCase(name) ? 'component' : 'function';
@@ -134,10 +146,11 @@ function extractMarkdownSymbols(file: FileNodeData): IndexedSymbol[] {
 
     if (inFence) continue;
 
-    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+?)\s*#*$/);
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
     if (headingMatch) {
       symbols.push({
-        name: headingMatch[2].trim(),
+        // Closing marks as in `## Title ##` are not part of the name.
+        name: headingMatch[2].replace(/(?<!\s)\s+#+$/, ''),
         kind: 'heading',
         filePath: file.path,
         fileName: file.name,

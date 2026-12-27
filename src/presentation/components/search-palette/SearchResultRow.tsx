@@ -10,7 +10,7 @@ interface SearchResultRowProps {
   isActive: boolean;
   isLight: boolean;
   onSelect: (result: SearchResult) => void;
-  onMouseEnter: () => void;
+  onMouseMove: () => void;
 }
 
 const SYMBOL_BADGE: Record<SymbolKind, { label: string; darkClass: string; lightClass: string }> = {
@@ -112,7 +112,7 @@ export function SearchResultRow({
   isActive,
   isLight,
   onSelect,
-  onMouseEnter,
+  onMouseMove,
 }: SearchResultRowProps) {
   const buttonRef = useRef<HTMLButtonElement>(null);
 
@@ -133,7 +133,10 @@ export function SearchResultRow({
       tabIndex={-1}
       aria-selected={isActive}
       onClick={() => onSelect(result)}
-      onMouseEnter={onMouseEnter}
+      onMouseMove={(event) => {
+        // When the list scrolls under a resting mouse, browsers send an event without movement.
+        if (event.movementX !== 0 || event.movementY !== 0) onMouseMove();
+      }}
       className={cn(
         'flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
         isActive

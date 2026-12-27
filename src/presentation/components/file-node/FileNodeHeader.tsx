@@ -7,6 +7,7 @@ import {
   FileCode2,
 } from 'lucide-react';
 import type { FileNodeData } from '../../../domain/types';
+import { getDirectory } from '../../../domain/workspace/workspaceTree';
 import { cn } from '../../theme/cn';
 import { getFileColor } from '../../theme/fileTypeColors';
 import type { GraphThemeColors } from '../../theme/graphTheme';
@@ -26,9 +27,7 @@ interface FileNodeHeaderProps {
 }
 
 function formatCompactDirectory(filePath: string): string {
-  const lastSlash = filePath.lastIndexOf('/');
-  if (lastSlash <= 0) return '/';
-  const dir = filePath.slice(0, lastSlash);
+  const dir = getDirectory(filePath);
   const segments = dir.split('/').filter(Boolean);
   if (segments.length <= 2) return dir;
   return `…/${segments.slice(-2).join('/')}`;

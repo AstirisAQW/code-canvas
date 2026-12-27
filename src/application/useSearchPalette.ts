@@ -8,7 +8,6 @@ import type {
   SearchTab,
 } from '../domain/types';
 
-const TAB_ORDER: readonly SearchTab[] = ['all', 'files', 'symbols', 'code'];
 const MAX_RECENTS = 8;
 
 interface UseSearchPaletteOptions {
@@ -76,7 +75,6 @@ export interface SearchPaletteController {
   close: () => void;
   setQuery: (nextQuery: string) => void;
   setActiveTab: (nextTab: SearchTab) => void;
-  cycleTab: (direction?: 1 | -1) => void;
   moveSelection: (delta: 1 | -1) => void;
   setActiveIndex: (index: number) => void;
   selectResult: (result: SearchResult) => void;
@@ -170,19 +168,6 @@ export function useSearchPalette({
     [workspaceId],
   );
 
-  const cycleTab = useCallback(
-    (direction: 1 | -1 = 1) => {
-      setTabState((current) => {
-        const active = current.workspaceId === workspaceId ? current.value : 'all';
-        const idx = TAB_ORDER.indexOf(active);
-        const nextIdx = (idx + direction + TAB_ORDER.length) % TAB_ORDER.length;
-        return { workspaceId, value: TAB_ORDER[nextIdx] };
-      });
-      setActiveIndexState(0);
-    },
-    [workspaceId],
-  );
-
   const moveSelection = useCallback(
     (delta: 1 | -1) => {
       const count = response.flatItems.length;
@@ -252,7 +237,6 @@ export function useSearchPalette({
     close,
     setQuery,
     setActiveTab,
-    cycleTab,
     moveSelection,
     setActiveIndex: setActiveIndexState,
     selectResult,

@@ -10,6 +10,7 @@ import type {
   SearchTab,
   SymbolSearchResult,
 } from '../types';
+import { getDirectory } from '../workspace/workspaceTree';
 import { fuzzyMatch, substringMatch } from './fuzzyMatch';
 import { extractSymbols } from './symbolExtractor';
 
@@ -44,12 +45,8 @@ const TAB_CODE_PER_FILE_LIMIT = 5;
 const EMPTY_QUERY_FILES_LIMIT = 20;
 const RECENT_LIMIT = 6;
 export const MIN_CODE_QUERY_LENGTH = 2;
-
-function getDirectory(filePath: string): string {
-  const lastSlash = filePath.lastIndexOf('/');
-  if (lastSlash <= 0) return '/';
-  return filePath.slice(0, lastSlash);
-}
+// Shorter queries are often initials, such as "mc" for MainContent.
+const MIN_EXACT_FIRST_QUERY_LENGTH = 4;
 
 export function buildSearchIndex(files: FileNodeData[]): SearchIndex {
   const sortedFiles = [...files].sort((left, right) => left.path.localeCompare(right.path));
@@ -117,98 +114,92 @@ function toRecentResult(recent: RecentJump, index: SearchIndex): SearchResult | 
   };
 }
 
+function toFileResult(
+  { file, directory }: IndexedFileEntry,
+  score = 0,
+  nameMatchIndices: number[] = [],
+): FileSearchResult {
+  return {
+    kind: 'file',
+    id: `file:${file.path}`,
+    filePath: file.path,
+    fileName: file.name,
+    directory,
+    score,
+    nameMatchIndices,
+  };
+}
+
+function toSymbolResult(
+  symbol: IndexedSymbol,
+  score = 0,
+  matchIndices: number[] = [],
+): SymbolSearchResult {
+  return {
+    kind: 'symbol',
+    id: `symbol:${symbol.filePath}:${symbol.line}:${symbol.name}`,
+    filePath: symbol.filePath,
+    fileName: symbol.fileName,
+    line: symbol.line,
+    symbolName: symbol.name,
+    symbolKind: symbol.kind,
+    exported: symbol.exported,
+    preview: symbol.preview,
+    score,
+    matchIndices,
+  };
+}
+
+const SECTION_LABELS = { files: 'Files', symbols: 'Symbols', code: 'Code' } as const;
+
+function buildSection(
+  id: keyof typeof SECTION_LABELS,
+  items: SearchResult[],
+  total: number,
+  isAllTab: boolean,
+): SearchSection[] {
+  if (items.length === 0) return [];
+  return [
+    {
+      id,
+      label: SECTION_LABELS[id],
+      items,
+      overflowCount: total - items.length,
+      targetTab: isAllTab ? id : undefined,
+    },
+  ];
+}
+
 function buildEmptyQueryResponse(
   index: SearchIndex,
-  options: SearchQueryOptions,
+  { tab, recentJumps }: SearchQueryOptions,
 ): SearchResponse {
-  const { tab, recentJumps } = options;
+  const isAllTab = tab === 'all';
   const sections: SearchSection[] = [];
+  const recentItems = recentJumps
+    .map((item) => toRecentResult(item, index))
+    .filter((item): item is SearchResult => item !== null)
+    .slice(0, RECENT_LIMIT);
 
-  if (tab === 'all') {
-    const recentItems = recentJumps
-      .map((item) => toRecentResult(item, index))
-      .filter((item): item is SearchResult => item !== null)
-      .slice(0, RECENT_LIMIT);
-
-    if (recentItems.length > 0) {
-      sections.push({
-        id: 'recent',
-        label: 'Recent',
-        items: recentItems,
-        overflowCount: 0,
-      });
-    }
-
-    const fileItems: FileSearchResult[] = index.files
-      .slice(0, EMPTY_QUERY_FILES_LIMIT)
-      .map((entry) => ({
-        kind: 'file',
-        id: `file:${entry.file.path}`,
-        filePath: entry.file.path,
-        fileName: entry.file.name,
-        directory: entry.directory,
-        score: 0,
-        nameMatchIndices: [],
-      }));
-
-    if (fileItems.length > 0) {
-      sections.push({
-        id: 'files',
-        label: 'Files',
-        items: fileItems,
-        overflowCount: Math.max(0, index.files.length - fileItems.length),
-        targetTab: 'files',
-      });
-    }
-  } else if (tab === 'files') {
-    const fileItems: FileSearchResult[] = index.files.slice(0, TAB_LIMIT).map((entry) => ({
-      kind: 'file',
-      id: `file:${entry.file.path}`,
-      filePath: entry.file.path,
-      fileName: entry.file.name,
-      directory: entry.directory,
-      score: 0,
-      nameMatchIndices: [],
-    }));
-    if (fileItems.length > 0) {
-      sections.push({
-        id: 'files',
-        label: 'Files',
-        items: fileItems,
-        overflowCount: Math.max(0, index.files.length - fileItems.length),
-      });
-    }
-  } else if (tab === 'symbols') {
-    const symbolItems: SymbolSearchResult[] = index.symbols.slice(0, TAB_LIMIT).map((symbol) => ({
-      kind: 'symbol',
-      id: `symbol:${symbol.filePath}:${symbol.line}:${symbol.name}`,
-      filePath: symbol.filePath,
-      fileName: symbol.fileName,
-      line: symbol.line,
-      symbolName: symbol.name,
-      symbolKind: symbol.kind,
-      exported: symbol.exported,
-      preview: symbol.preview,
-      score: 0,
-      matchIndices: [],
-    }));
-    if (symbolItems.length > 0) {
-      sections.push({
-        id: 'symbols',
-        label: 'Symbols',
-        items: symbolItems,
-        overflowCount: Math.max(0, index.symbols.length - symbolItems.length),
-      });
-    }
+  if (isAllTab && recentItems.length > 0) {
+    sections.push({ id: 'recent', label: 'Recent', items: recentItems, overflowCount: 0 });
   }
-
-  const validRecentCount = recentJumps.filter((item) => index.fileByPath.has(item.filePath)).length;
+  if (isAllTab || tab === 'files') {
+    const items = index.files
+      .slice(0, isAllTab ? EMPTY_QUERY_FILES_LIMIT : TAB_LIMIT)
+      .map((entry) => toFileResult(entry));
+    sections.push(...buildSection('files', items, index.files.length, isAllTab));
+  }
+  if (tab === 'symbols') {
+    const items = index.symbols.slice(0, TAB_LIMIT).map((symbol) => toSymbolResult(symbol));
+    sections.push(...buildSection('symbols', items, index.symbols.length, isAllTab));
+  }
 
   return {
     sections,
     flatItems: sections.flatMap((section) => section.items),
     counts: {
-      all: index.files.length + Math.min(validRecentCount, RECENT_LIMIT),
+      all: index.files.length + recentItems.length,
       files: index.files.length,
       symbols: index.symbols.length,
       code: 0,
@@ -230,15 +221,7 @@ function searchFiles(index: SearchIndex, query: string): FileSearchResult[] {
     const pathScore = pathMatch ? pathMatch.score : -Infinity;
     const score = Math.max(nameScore, pathScore);
 
-    matches.push({
-      kind: 'file',
-      id: `file:${entry.file.path}`,
-      filePath: entry.file.path,
-      fileName: entry.file.name,
-      directory: entry.directory,
-      score,
-      nameMatchIndices: nameMatch?.indices ?? [],
-    });
+    matches.push(toFileResult(entry, score, nameMatch?.indices));
   }
 
   matches.sort((left, right) => right.score - left.score || left.filePath.localeCompare(right.filePath));
@@ -252,19 +235,9 @@ function searchSymbols(index: SearchIndex, query: string): SymbolSearchResult[] 
     const nameMatch = fuzzyMatch(query, symbol.name);
     if (!nameMatch) continue;
 
-    matches.push({
-      kind: 'symbol',
-      id: `symbol:${symbol.filePath}:${symbol.line}:${symbol.name}`,
-      filePath: symbol.filePath,
-      fileName: symbol.fileName,
-      line: symbol.line,
-      symbolName: symbol.name,
-      symbolKind: symbol.kind,
-      exported: symbol.exported,
-      preview: symbol.preview,
-      score: nameMatch.score + (symbol.exported ? 15 : 0),
-      matchIndices: nameMatch.indices,
-    });
+    matches.push(
+      toSymbolResult(symbol, nameMatch.score + (symbol.exported ? 15 : 0), nameMatch.indices),
+    );
   }
 
   matches.sort(
@@ -327,6 +300,13 @@ function searchCode(
   return { items: collected, totalMatches };
 }
 
+/** Tells if the best result of a section holds the query as one piece, not as loose letters. */
+function startsWithExactMatch({ items: [best] }: SearchSection, lowerQuery: string): boolean {
+  if (best.kind === 'code') return true;
+  const text = best.kind === 'file' ? best.filePath : best.symbolName;
+  return text.toLowerCase().includes(lowerQuery);
+}
+
 export function executeSearch(index: SearchIndex, options: SearchQueryOptions): SearchResponse {
   const trimmed = options.query.trim();
   if (!trimmed) {
@@ -343,65 +323,28 @@ export function executeSearch(index: SearchIndex, options: SearchQueryOptions): 
     ? searchCode(index, trimmed, codePerFileLimit)
     : { items: [], totalMatches: 0 };
 
+  const isAllTab = options.tab === 'all';
   const sections: SearchSection[] = [];
 
-  if (options.tab === 'all') {
-    if (fileMatches.length > 0) {
-      const shown = fileMatches.slice(0, ALL_LIMITS.files);
-      sections.push({
-        id: 'files',
-        label: 'Files',
-        items: shown,
-        overflowCount: Math.max(0, fileMatches.length - shown.length),
-        targetTab: 'files',
-      });
-    }
-
-    if (symbolMatches.length > 0) {
-      const shown = symbolMatches.slice(0, ALL_LIMITS.symbols);
-      sections.push({
-        id: 'symbols',
-        label: 'Symbols',
-        items: shown,
-        overflowCount: Math.max(0, symbolMatches.length - shown.length),
-        targetTab: 'symbols',
-      });
-    }
-
-    if (codeMatches.items.length > 0) {
-      const shown = codeMatches.items.slice(0, ALL_LIMITS.code);
-      sections.push({
-        id: 'code',
-        label: 'Code',
-        items: shown,
-        overflowCount: Math.max(0, codeMatches.totalMatches - shown.length),
-        targetTab: 'code',
-      });
-    }
-  } else if (options.tab === 'files' && fileMatches.length > 0) {
-    const shown = fileMatches.slice(0, TAB_LIMIT);
-    sections.push({
-      id: 'files',
-      label: 'Files',
-      items: shown,
-      overflowCount: Math.max(0, fileMatches.length - shown.length),
-    });
-  } else if (options.tab === 'symbols' && symbolMatches.length > 0) {
-    const shown = symbolMatches.slice(0, TAB_LIMIT);
-    sections.push({
-      id: 'symbols',
-      label: 'Symbols',
-      items: shown,
-      overflowCount: Math.max(0, symbolMatches.length - shown.length),
-    });
-  } else if (options.tab === 'code' && codeMatches.items.length > 0) {
-    const shown = codeMatches.items.slice(0, TAB_LIMIT);
-    sections.push({
-      id: 'code',
-      label: 'Code',
-      items: shown,
-      overflowCount: Math.max(0, codeMatches.totalMatches - shown.length),
-    });
+  if (isAllTab || options.tab === 'files') {
+    const items = fileMatches.slice(0, isAllTab ? ALL_LIMITS.files : TAB_LIMIT);
+    sections.push(...buildSection('files', items, fileMatches.length, isAllTab));
+  }
+  if (isAllTab || options.tab === 'symbols') {
+    const items = symbolMatches.slice(0, isAllTab ? ALL_LIMITS.symbols : TAB_LIMIT);
+    sections.push(...buildSection('symbols', items, symbolMatches.length, isAllTab));
+  }
+  if (isAllTab || options.tab === 'code') {
+    const items = codeMatches.items.slice(0, isAllTab ? ALL_LIMITS.code : TAB_LIMIT);
+    sections.push(...buildSection('code', items, codeMatches.totalMatches, isAllTab));
+  }
+  if (trimmed.length >= MIN_EXACT_FIRST_QUERY_LENGTH) {
+    const lowerQuery = trimmed.toLowerCase();
+    sections.sort(
+      (left, right) =>
+        Number(startsWithExactMatch(right, lowerQuery)) -
+        Number(startsWithExactMatch(left, lowerQuery)),
+    );
   }
 
   return {

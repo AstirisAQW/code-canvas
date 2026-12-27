@@ -82,6 +82,23 @@ describe('searchEngine', () => {
     expect(twoChars.counts.code).toBeGreaterThan(0);
   });
 
+  it('puts exact matches above loose file name matches, except for short queries', () => {
+    const index = buildSearchIndex([
+      {
+        name: 'UserProfile.tsx',
+        path: '/src/components/UserProfile.tsx',
+        language: 'tsx',
+        content: 'setUser(up);',
+      },
+    ]);
+    const sectionIds = (query: string) =>
+      executeSearch(index, { query, tab: 'all', recentJumps: [] }).sections.map(({ id }) => id);
+
+    expect(sectionIds('setUser')).toEqual(['code', 'files']);
+    expect(sectionIds('userprofile')).toEqual(['files']);
+    expect(sectionIds('up')).toEqual(['files', 'code']);
+  });
+
   it('caps code hits per file in All view and reports overflow for switching to Code tab', () => {
     const index = buildSearchIndex(createFixtureFiles());
 

@@ -51,6 +51,12 @@ function sortTreeNodes(nodes: WorkspaceTreeNode[]): void {
   }
 }
 
+export function getDirectory(filePath: string): string {
+  const lastSlash = filePath.lastIndexOf('/');
+  if (lastSlash <= 0) return '/';
+  return filePath.slice(0, lastSlash);
+}
+
 export function isParentOf(parentPath: string, path: string): boolean {
   return path === parentPath || path.startsWith(`${parentPath}/`);
 }
