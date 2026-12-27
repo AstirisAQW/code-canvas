@@ -1,20 +1,23 @@
 import {
   filterGitHubTree,
+  findAliasConfigPaths,
   type FilteredGitHubFile,
   type GitHubTreeEntry,
 } from '../domain/github/githubTreeFilter';
 import {
+  encodePathSegments,
   formatGitHubDisplayName,
   normalizeGitHubSubpath,
   type GitHubRepoTarget,
 } from '../domain/github/githubUrl';
-import type { FileNodeData, WorkspaceLoadSummary } from '../domain/types';
+import { getExtendedConfigPaths } from '../domain/graph/pathAliases';
+import type { AliasConfigs, FileNodeData, WorkspaceLoadSummary } from '../domain/types';
 import {
   getLanguageForExtension,
   MAX_FILE_SIZE_BYTES,
   READ_CONCURRENCY,
 } from '../domain/workspace/filePolicy';
-import { runWithConcurrency, throwIfAborted } from './concurrency';
+import { isAbortError, runWithConcurrency, throwIfAborted } from './concurrency';
 
 const GITHUB_API_BASE = 'https://api.github.com';
 const GITHUB_RAW_BASE = 'https://raw.githubusercontent.com';
@@ -24,6 +27,7 @@ export type GitHubErrorCode =
   | 'not_found'
   | 'rate_limited'
   | 'invalid_branch'
+  | 'invalid_folder'
   | 'empty_repo'
   | 'network';
 
@@ -44,7 +48,10 @@ export interface GitHubRepoInspection {
   repo: string;
   branch: string;
   initialSubpath?: string;
+  /** GitHub cut off the file list of the repository. */
   truncated: boolean;
+  /** Folders whose own list was complete, although the repository list was cut off. */
+  completeFolders?: string[];
   tree: GitHubTreeEntry[];
   matched: FilteredGitHubFile[];
   summary: WorkspaceLoadSummary;
@@ -60,6 +67,7 @@ export interface DownloadGitHubFilesOptions {
 export interface DownloadGitHubFilesResult {
   files: FileNodeData[];
   summary: WorkspaceLoadSummary;
+  aliasConfigs: AliasConfigs;
   displayName: string;
   resolvedTarget: GitHubRepoTarget;
 }
@@ -67,13 +75,6 @@ export interface DownloadGitHubFilesResult {
 interface CachedEntry<T> {
   cachedAt: number;
   value: T;
-}
-
-function encodePathSegments(value: string): string {
-  return value
-    .split('/')
-    .map((segment) => encodeURIComponent(segment))
-    .join('/');
 }
 
 function readSessionCache<T>(key: string): T | null {
@@ -117,8 +118,9 @@ function isRateLimitResponse(response: Response): boolean {
 
 async function fetchGitHubJson(url: string, signal?: AbortSignal): Promise<Response> {
   throwIfAborted(signal);
+  let response: Response;
   try {
-    return await fetch(url, {
+    response = await fetch(url, {
       headers: { Accept: 'application/vnd.github+json' },
       signal,
     });
@@ -131,6 +133,16 @@ async function fetchGitHubJson(url: string, signal?: AbortSignal): Promise<Respo
       'Unable to reach GitHub. Check your internet connection and try again.',
     );
   }
+
+  if (isRateLimitResponse(response)) {
+    throw new GitHubLoadError(
+      'rate_limited',
+      'GitHub API rate limit reached.',
+      parseRateLimitReset(response),
+    );
+  }
+
+  return response;
 }
 
 async function fetchDefaultBranch(
@@ -146,14 +158,6 @@ async function fetchDefaultBranch(
 
   const url = `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
   const response = await fetchGitHubJson(url, signal);
-
-  if (isRateLimitResponse(response)) {
-    throw new GitHubLoadError(
-      'rate_limited',
-      'GitHub API rate limit reached.',
-      parseRateLimitReset(response),
-    );
-  }
 
   if (response.status === 404) {
     throw new GitHubLoadError(
@@ -195,14 +199,6 @@ function toCompactBlobTree(rawTree: GitHubTreeEntry[] | undefined): GitHubTreeEn
     }));
 }
 
-async function verifyRepositoryExists(
-  owner: string,
-  repo: string,
-  signal?: AbortSignal,
-): Promise<void> {
-  await fetchDefaultBranch(owner, repo, signal);
-}
-
 async function fetchRecursiveTree(
   owner: string,
   repo: string,
@@ -219,21 +215,14 @@ async function fetchRecursiveTree(
   const url = `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodePathSegments(branch)}?recursive=1`;
   const response = await fetchGitHubJson(url, signal);
 
-  if (isRateLimitResponse(response)) {
-    throw new GitHubLoadError(
-      'rate_limited',
-      'GitHub API rate limit reached.',
-      parseRateLimitReset(response),
-    );
-  }
-
   if (response.status === 409) {
     throw new GitHubLoadError('empty_repo', `Repository "${owner}/${repo}" has no commits yet.`);
   }
 
   if (response.status === 404) {
     if (hasExplicitBranch) {
-      await verifyRepositoryExists(owner, repo, signal);
+      // Throws `not_found` when the repository itself is missing.
+      await fetchDefaultBranch(owner, repo, signal);
       throw new GitHubLoadError(
         'invalid_branch',
         `Branch "${branch}" was not found in "${owner}/${repo}".`,
@@ -260,6 +249,84 @@ async function fetchRecursiveTree(
 
   writeSessionCache(cacheKey, result);
   return result;
+}
+
+export function isFolderListComplete(
+  { truncated, completeFolders = [] }: GitHubRepoInspection,
+  subpath?: string,
+): boolean {
+  if (!truncated) return true;
+  const folder = normalizeGitHubSubpath(subpath);
+  return (
+    folder !== undefined &&
+    completeFolders.some((complete) => folder === complete || folder.startsWith(`${complete}/`))
+  );
+}
+
+/** Returns null when the folder does not exist. */
+async function fetchFolderTree(
+  { owner, repo, branch }: GitHubRepoInspection,
+  folder: string,
+  recursive: boolean,
+  signal?: AbortSignal,
+): Promise<{ entries: GitHubTreeEntry[]; truncated: boolean } | null> {
+  const ref = encodePathSegments(branch) + (folder && `:${encodePathSegments(folder)}`);
+  const url = `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${ref}${recursive ? '?recursive=1' : ''}`;
+  const response = await fetchGitHubJson(url, signal);
+  if (response.status === 404 || response.status === 422) return null;
+  if (!response.ok) {
+    throw new GitHubLoadError(
+      'network',
+      `GitHub returned status ${response.status} while reading the folder "${folder || '/'}".`,
+    );
+  }
+  const { tree = [], truncated } = (await response.json()) as RawTreePayload;
+  return {
+    entries: tree.map(({ path, type, size }) => ({
+      path: folder ? `${folder}/${path}` : path,
+      type,
+      size,
+    })),
+    truncated: Boolean(truncated),
+  };
+}
+
+/**
+ * Reads one folder again when the repository list was cut off.
+ * If the list of the folder is cut off too, its direct children are still added.
+ */
+export async function inspectGitHubFolder(
+  inspection: GitHubRepoInspection,
+  subpath?: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<GitHubRepoInspection> {
+  const folder = normalizeGitHubSubpath(subpath);
+  let { tree, completeFolders = [] } = inspection;
+
+  if (!isFolderListComplete(inspection, folder)) {
+    const addEntries = (entries: GitHubTreeEntry[]) => {
+      tree = [...new Map([...tree, ...entries].map((entry) => [entry.path, entry])).values()];
+    };
+    const list = folder ? await fetchFolderTree(inspection, folder, true, options.signal) : null;
+    if (list) addEntries(list.entries.filter((entry) => entry.type === 'blob'));
+    if (folder && list && !list.truncated) {
+      completeFolders = [...completeFolders, folder];
+    } else if (!folder || list) {
+      const children = await fetchFolderTree(inspection, folder ?? '', false, options.signal);
+      if (children) addEntries(children.entries);
+    }
+  }
+
+  const { matched, summary } = filterGitHubTree(tree, folder);
+  return { ...inspection, initialSubpath: folder, tree, completeFolders, matched, summary };
+}
+
+function assertFolderExists({ owner, repo, tree, initialSubpath }: GitHubRepoInspection): void {
+  if (!initialSubpath || tree.some(({ path }) => path.startsWith(`${initialSubpath}/`))) return;
+  throw new GitHubLoadError(
+    'invalid_folder',
+    `Folder "${initialSubpath}" was not found in "${owner}/${repo}".`,
+  );
 }
 
 export async function inspectGitHubRepository(
@@ -304,8 +371,7 @@ export async function inspectGitHubRepository(
 
   const { tree, truncated } = treeResult!;
   const { matched, summary } = filterGitHubTree(tree, normalizedSubpath);
-
-  return {
+  let inspection: GitHubRepoInspection = {
     owner: target.owner,
     repo: target.repo,
     branch,
@@ -315,6 +381,51 @@ export async function inspectGitHubRepository(
     matched,
     summary,
   };
+  if (truncated) {
+    // The folders above the opened one can hold alias configs, and the picker shows the top level.
+    inspection = await inspectGitHubFolder(inspection, undefined, options);
+    if (normalizedSubpath) {
+      inspection = await inspectGitHubFolder(inspection, normalizedSubpath, options);
+    }
+  }
+  assertFolderExists(inspection);
+  return inspection;
+}
+
+function getRawUrl({ owner, repo, branch }: GitHubRepoInspection, repoPath: string): string {
+  return `${GITHUB_RAW_BASE}/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodePathSegments(branch)}/${encodePathSegments(repoPath)}`;
+}
+
+/** Without a config the map only has fewer lines, so a config that fails to load is ignored. */
+async function downloadAliasConfigs(
+  inspection: GitHubRepoInspection,
+  files: FilteredGitHubFile[],
+  signal?: AbortSignal,
+): Promise<AliasConfigs['files']> {
+  const repoPaths = new Set(inspection.tree.map((entry) => entry.path));
+  const requested = new Set(findAliasConfigPaths(inspection.tree, files));
+  const configs: AliasConfigs['files'] = [];
+
+  async function download(repoPath: string): Promise<void> {
+    try {
+      const response = await fetch(getRawUrl(inspection, repoPath), { signal });
+      if (!response.ok) return;
+      const config = { path: `/${repoPath}`, content: await response.text() };
+      configs.push(config);
+      for (const candidates of getExtendedConfigPaths(config.path, config.content)) {
+        const parent = candidates.map((path) => path.slice(1)).find((path) => repoPaths.has(path));
+        if (!parent || requested.has(parent)) continue;
+        requested.add(parent);
+        await download(parent);
+      }
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+    }
+  }
+
+  await runWithConcurrency([...requested], READ_CONCURRENCY, download, signal);
+  throwIfAborted(signal);
+  return configs.sort((left, right) => left.path.localeCompare(right.path));
 }
 
 export async function downloadGitHubFiles(
@@ -325,6 +436,7 @@ export async function downloadGitHubFiles(
 
   const normalizedSubpath = normalizeGitHubSubpath(options.subpath);
   const { matched, summary } = filterGitHubTree(inspection.tree, normalizedSubpath);
+  if (!isFolderListComplete(inspection, normalizedSubpath)) summary.listIncomplete = true;
   const slice =
     options.maxFiles !== undefined && matched.length > options.maxFiles
       ? matched.slice(0, options.maxFiles)
@@ -339,9 +451,10 @@ export async function downloadGitHubFiles(
     READ_CONCURRENCY,
     async (entry) => {
       throwIfAborted(options.signal);
-      const rawUrl = `${GITHUB_RAW_BASE}/${encodeURIComponent(inspection.owner)}/${encodeURIComponent(inspection.repo)}/${encodePathSegments(inspection.branch)}/${encodePathSegments(entry.repoPath)}`;
       try {
-        const response = await fetch(rawUrl, { signal: options.signal });
+        const response = await fetch(getRawUrl(inspection, entry.repoPath), {
+          signal: options.signal,
+        });
         throwIfAborted(options.signal);
         if (!response.ok) {
           summary.readErrors += 1;
@@ -362,9 +475,7 @@ export async function downloadGitHubFiles(
           }
         }
       } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') {
-          throw error;
-        }
+        if (isAbortError(error)) throw error;
         summary.readErrors += 1;
       }
 
@@ -390,9 +501,15 @@ export async function downloadGitHubFiles(
     subpath: normalizedSubpath,
   };
 
+  const aliasConfigs = {
+    root: normalizedSubpath ? `/${normalizedSubpath}` : '',
+    files: await downloadAliasConfigs(inspection, slice, options.signal),
+  };
+
   return {
     files,
     summary,
+    aliasConfigs,
     displayName: formatGitHubDisplayName(resolvedTarget),
     resolvedTarget,
   };

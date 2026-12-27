@@ -4,6 +4,16 @@ export function throwIfAborted(signal?: AbortSignal): void {
   }
 }
 
+export function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'AbortError';
+}
+
+export function nextFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    window.requestAnimationFrame(() => resolve());
+  });
+}
+
 export async function runWithConcurrency<T>(
   items: T[],
   concurrency: number,

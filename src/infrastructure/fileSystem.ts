@@ -1,12 +1,13 @@
-import type { FileNodeData, WorkspaceLoadSummary } from '../domain/types';
+import type { AliasConfigs, FileNodeData, WorkspaceLoadSummary } from '../domain/types';
 import {
   getLanguageForExtension,
+  isAliasConfigFile,
   isAllowedFile,
+  isSkippedFolder,
   MAX_FILE_SIZE_BYTES,
   READ_CONCURRENCY,
-  SKIP_DIRS,
 } from '../domain/workspace/filePolicy';
-import { runWithConcurrency, throwIfAborted } from './concurrency';
+import { isAbortError, runWithConcurrency, throwIfAborted } from './concurrency';
 
 export interface ReadDirectoryOptions {
   onProgress?: (current: number, total: number) => void;
@@ -16,183 +17,163 @@ export interface ReadDirectoryOptions {
 export interface ReadWorkspaceResult {
   files: FileNodeData[];
   summary: WorkspaceLoadSummary;
+  aliasConfigs: AliasConfigs;
+}
+
+interface PendingFile {
+  name: string;
+  path: string;
+  getFile: () => File | Promise<File>;
+}
+
+function emptySummary(): WorkspaceLoadSummary {
+  return { skippedLarge: 0, skippedUnsupported: 0, readErrors: 0 };
 }
 
 async function collectFileEntries(
   dirHandle: FileSystemDirectoryHandle,
-  path = '',
-  stats = { skippedUnsupported: 0 },
+  path: string,
+  summary: WorkspaceLoadSummary,
+  configs: PendingFile[],
   signal?: AbortSignal,
-): Promise<Array<{ handle: FileSystemFileHandle; path: string; name: string }>> {
+): Promise<PendingFile[]> {
   throwIfAborted(signal);
-  const entries: Array<{ handle: FileSystemFileHandle; path: string; name: string }> = [];
+  const entries: PendingFile[] = [];
 
   for await (const entry of dirHandle.values()) {
     throwIfAborted(signal);
+    const entryPath = `${path}/${entry.name}`;
+
     if (entry.kind === 'file') {
+      const handle = entry as FileSystemFileHandle;
+      const file = { name: entry.name, path: entryPath, getFile: () => handle.getFile() };
+      if (isAliasConfigFile(entry.name)) configs.push(file);
       if (isAllowedFile(entry.name)) {
-        entries.push({
-          handle: entry as FileSystemFileHandle,
-          path: `${path}/${entry.name}`,
-          name: entry.name,
-        });
+        entries.push(file);
       } else {
-        stats.skippedUnsupported += 1;
+        summary.skippedUnsupported += 1;
       }
       continue;
     }
 
-    if (entry.kind === 'directory' && !SKIP_DIRS.has(entry.name)) {
-      const nestedEntries = await collectFileEntries(
-        entry as FileSystemDirectoryHandle,
-        `${path}/${entry.name}`,
-        stats,
-        signal,
-      );
-      entries.push(...nestedEntries);
+    if (entry.kind === 'directory' && !isSkippedFolder(entry.name)) {
+      try {
+        const handle = entry as FileSystemDirectoryHandle;
+        entries.push(...(await collectFileEntries(handle, entryPath, summary, configs, signal)));
+      } catch (error) {
+        if (isAbortError(error)) throw error;
+        summary.readErrors += 1;
+      }
     }
   }
 
   return entries;
 }
 
-async function readFileEntry(
-  entry: {
-    handle: FileSystemFileHandle;
-    path: string;
-    name: string;
-  },
-  summary: WorkspaceLoadSummary,
+/** Without a config the map only has fewer lines, so a config that fails to load is ignored. */
+async function readAliasConfigs(
+  pending: PendingFile[],
   signal?: AbortSignal,
-): Promise<FileNodeData | null> {
-  throwIfAborted(signal);
-  try {
-    const file = await entry.handle.getFile();
-    throwIfAborted(signal);
-    if (file.size > MAX_FILE_SIZE_BYTES) {
-      summary.skippedLarge += 1;
-      return null;
-    }
+): Promise<AliasConfigs> {
+  const configs: AliasConfigs = { root: '', files: [] };
+  await runWithConcurrency(
+    pending,
+    READ_CONCURRENCY,
+    async ({ path, getFile }) => {
+      try {
+        const file = await getFile();
+        if (file.size <= MAX_FILE_SIZE_BYTES) {
+          configs.files.push({ path, content: await file.text() });
+        }
+      } catch (error) {
+        if (isAbortError(error)) throw error;
+      }
+      throwIfAborted(signal);
+    },
+    signal,
+  );
+  configs.files.sort((left, right) => left.path.localeCompare(right.path));
+  return configs;
+}
 
-    const content = await file.text();
-    throwIfAborted(signal);
-    const extension = entry.name.slice(entry.name.lastIndexOf('.'));
+async function readPendingFiles(
+  pending: PendingFile[],
+  summary: WorkspaceLoadSummary,
+  { onProgress, signal }: ReadDirectoryOptions,
+): Promise<FileNodeData[]> {
+  const files: FileNodeData[] = [];
+  let completed = 0;
 
-    return {
-      name: entry.name,
-      path: entry.path,
-      content,
-      language: getLanguageForExtension(extension),
-    };
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') {
-      throw error;
-    }
-    summary.readErrors += 1;
-    return null;
-  }
+  await runWithConcurrency(
+    pending,
+    READ_CONCURRENCY,
+    async ({ name, path, getFile }) => {
+      try {
+        const file = await getFile();
+        throwIfAborted(signal);
+        if (file.size > MAX_FILE_SIZE_BYTES) {
+          summary.skippedLarge += 1;
+        } else {
+          const content = await file.text();
+          throwIfAborted(signal);
+          const language = getLanguageForExtension(name.slice(name.lastIndexOf('.')));
+          files.push({ name, path, content, language });
+        }
+      } catch (error) {
+        if (isAbortError(error)) throw error;
+        summary.readErrors += 1;
+      }
+
+      completed += 1;
+      onProgress?.(completed, pending.length);
+    },
+    signal,
+  );
+
+  // Reads finish in any order; sorting keeps the map the same on every load.
+  return files.sort((left, right) => left.path.localeCompare(right.path));
 }
 
 export async function readDirectory(
   dirHandle: FileSystemDirectoryHandle,
   options: ReadDirectoryOptions = {},
 ): Promise<ReadWorkspaceResult> {
-  const summary: WorkspaceLoadSummary = {
-    skippedLarge: 0,
-    skippedUnsupported: 0,
-    readErrors: 0,
-  };
-  const fileEntries = await collectFileEntries(dirHandle, '', summary, options.signal);
-  const files: FileNodeData[] = [];
-  let completed = 0;
-
-  await runWithConcurrency(
-    fileEntries,
-    READ_CONCURRENCY,
-    async (entry) => {
-      const file = await readFileEntry(entry, summary, options.signal);
-      if (file) {
-        files.push(file);
-      }
-      completed += 1;
-      options.onProgress?.(completed, fileEntries.length);
-    },
-    options.signal,
-  );
-
-  return { files, summary };
+  const summary = emptySummary();
+  const configs: PendingFile[] = [];
+  const pending = await collectFileEntries(dirHandle, '', summary, configs, options.signal);
+  const files = await readPendingFiles(pending, summary, options);
+  return { files, summary, aliasConfigs: await readAliasConfigs(configs, options.signal) };
 }
 
 export async function readFileList(
   fileList: FileList,
   options: ReadDirectoryOptions = {},
-): Promise<{ directoryName: string; files: FileNodeData[]; summary: WorkspaceLoadSummary }> {
+): Promise<ReadWorkspaceResult & { directoryName: string }> {
   throwIfAborted(options.signal);
-  const summary: WorkspaceLoadSummary = {
-    skippedLarge: 0,
-    skippedUnsupported: 0,
-    readErrors: 0,
-  };
-
+  const summary = emptySummary();
   const rawFiles = Array.from(fileList);
   const firstRel = rawFiles[0]?.webkitRelativePath ?? '';
   const directoryName = firstRel.includes('/') ? firstRel.split('/')[0] : 'Selected Folder';
-
-  const eligible: Array<{ file: File; path: string; name: string }> = [];
+  const pending: PendingFile[] = [];
+  const configs: PendingFile[] = [];
 
   for (const file of rawFiles) {
-    throwIfAborted(options.signal);
-    const relPath = file.webkitRelativePath || file.name;
-    const segments = relPath.split('/').filter(Boolean);
-    const dirSegments = segments.slice(1, -1);
+    const segments = (file.webkitRelativePath || file.name).split('/').filter(Boolean);
+    if (segments.slice(1, -1).some(isSkippedFolder)) continue;
 
-    if (dirSegments.some((segment) => SKIP_DIRS.has(segment))) {
-      continue;
+    const path = segments.length > 1 ? `/${segments.slice(1).join('/')}` : `/${file.name}`;
+    if (isAliasConfigFile(file.name)) {
+      configs.push({ name: file.name, path, getFile: () => file });
     }
-
     if (!isAllowedFile(file.name)) {
       summary.skippedUnsupported += 1;
       continue;
     }
 
-    const normalizedPath = segments.length > 1 ? `/${segments.slice(1).join('/')}` : `/${file.name}`;
-    eligible.push({ file, path: normalizedPath, name: file.name });
+    pending.push({ name: file.name, path, getFile: () => file });
   }
 
-  const files: FileNodeData[] = [];
-  let completed = 0;
-
-  await runWithConcurrency(
-    eligible,
-    READ_CONCURRENCY,
-    async (item) => {
-      throwIfAborted(options.signal);
-      try {
-        if (item.file.size > MAX_FILE_SIZE_BYTES) {
-          summary.skippedLarge += 1;
-        } else {
-          const content = await item.file.text();
-          throwIfAborted(options.signal);
-          const extension = item.name.slice(item.name.lastIndexOf('.'));
-          files.push({
-            name: item.name,
-            path: item.path,
-            content,
-            language: getLanguageForExtension(extension),
-          });
-        }
-      } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') {
-          throw error;
-        }
-        summary.readErrors += 1;
-      }
-
-      completed += 1;
-      options.onProgress?.(completed, eligible.length);
-    },
-    options.signal,
-  );
-
-  return { directoryName, files, summary };
+  const files = await readPendingFiles(pending, summary, options);
+  const aliasConfigs = await readAliasConfigs(configs, options.signal);
+  return { directoryName, files, summary, aliasConfigs };
 }

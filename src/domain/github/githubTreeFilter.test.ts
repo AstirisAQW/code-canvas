@@ -35,6 +35,18 @@ describe('githubTreeFilter domain', () => {
     });
   });
 
+  it('hides folders whose name starts with a dot, unless one is opened directly', () => {
+    const tree: GitHubTreeEntry[] = [
+      { path: '.vscode', type: 'tree' },
+      { path: '.github/guide.md', type: 'blob', size: 10 },
+      { path: 'src/.storybook/main.ts', type: 'blob', size: 10 },
+      { path: 'src/a.ts', type: 'blob', size: 10 },
+    ];
+    expect(filterGitHubTree(tree).matched.map((file) => file.repoPath)).toEqual(['src/a.ts']);
+    expect(summarizeSubfolders(tree).folders.map((folder) => folder.name)).toEqual(['src']);
+    expect(filterGitHubTree(tree, '.github').matched).toHaveLength(1);
+  });
+
   it('scopes entries to a subpath and normalizes workspace paths relative to it', () => {
     const { matched } = filterGitHubTree(sampleTree, 'packages/core');
     expect(matched.map((file) => [file.repoPath, file.workspacePath])).toEqual([

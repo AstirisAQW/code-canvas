@@ -33,6 +33,7 @@ describe('fileSystem readFileList', () => {
     const fileList = toFileList([
       makeMockFile('my-app/package.json', '{}'),
       makeMockFile('my-app/node_modules/pkg/index.js', 'module.exports = {}'),
+      makeMockFile('my-app/.github/agents/guide.md', '# Guide'),
       makeMockFile('my-app/src/huge.ts', 'x', MAX_FILE_SIZE_BYTES + 1),
       makeMockFile('my-app/src/App.tsx', 'export default function App() { return null; }'),
       makeMockFile('my-app/src/logo.png', 'png'),
@@ -58,6 +59,25 @@ describe('fileSystem readFileList', () => {
       readErrors: 0,
     });
     expect(progressCalls).toHaveLength(2);
+  });
+
+  it('reads alias configs without showing them', async () => {
+    const result = await readFileList(
+      toFileList([
+        makeMockFile('my-app/tsconfig.json', '{"a":1}'),
+        makeMockFile('my-app/web/tsconfig.app.json', '{"b":1}'),
+        makeMockFile('my-app/node_modules/pkg/tsconfig.json', '{}'),
+        makeMockFile('my-app/web/a.ts', ''),
+      ]),
+    );
+    expect(result.files.map((file) => file.path)).toEqual(['/web/a.ts']);
+    expect(result.aliasConfigs).toEqual({
+      root: '',
+      files: [
+        { path: '/tsconfig.json', content: '{"a":1}' },
+        { path: '/web/tsconfig.app.json', content: '{"b":1}' },
+      ],
+    });
   });
 
   it('propagates AbortError when signal is already aborted', async () => {
@@ -108,9 +128,10 @@ function makeDirectoryHandle(
 }
 
 describe('fileSystem readDirectory', () => {
-  it('reads nested source files while skipping SKIP_DIRS, oversized files, and recording read errors', async () => {
+  it('reads nested source files while skipping excluded folders, oversized files, and recording read errors', async () => {
     const root = makeDirectoryHandle('project', [
       makeDirectoryHandle('node_modules', [makeFileHandle('dep.js', 'export const d = 1;')]),
+      makeDirectoryHandle('.vscode', [makeFileHandle('settings.json', '{}')]),
       makeDirectoryHandle('src', [
         makeFileHandle('App.tsx', 'export default function App() { return null; }'),
         makeFileHandle('big.ts', 'x', { sizeOverride: MAX_FILE_SIZE_BYTES + 10 }),
@@ -143,5 +164,24 @@ describe('fileSystem readDirectory', () => {
     await expect(readDirectory(root, { signal: controller.signal })).rejects.toMatchObject({
       name: 'AbortError',
     });
+  });
+
+  it('sorts files by path and skips a subfolder it may not read', async () => {
+    const locked = {
+      kind: 'directory',
+      name: 'locked',
+      values: () => {
+        throw new DOMException('denied', 'NotAllowedError');
+      },
+    } as unknown as FileSystemDirectoryHandle;
+    const root = makeDirectoryHandle('project', [
+      makeFileHandle('b.ts', ''),
+      locked,
+      makeFileHandle('a.ts', ''),
+    ]);
+
+    const result = await readDirectory(root);
+    expect(result.files.map((file) => file.path)).toEqual(['/a.ts', '/b.ts']);
+    expect(result.summary.readErrors).toBe(1);
   });
 });

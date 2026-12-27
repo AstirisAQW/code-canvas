@@ -16,7 +16,7 @@ function safeDecodeSegment(segment: string): string {
   }
 }
 
-function normalizeSafePathSegments(raw?: string): string | undefined {
+export function normalizeGitHubSubpath(raw?: string): string | undefined {
   if (!raw) return undefined;
   const cleaned = raw.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
   if (!cleaned) return undefined;
@@ -29,15 +29,11 @@ function normalizeSafePathSegments(raw?: string): string | undefined {
   return segments.join('/');
 }
 
-export function normalizeGitHubSubpath(raw?: string): string | undefined {
-  return normalizeSafePathSegments(raw);
-}
-
 export function normalizeGitHubBranch(raw?: string): string | undefined {
   if (!raw) return undefined;
   const trimmed = raw.trim();
   if (!trimmed || /\s/.test(trimmed)) return undefined;
-  return normalizeSafePathSegments(trimmed);
+  return normalizeGitHubSubpath(trimmed);
 }
 
 function isValidOwnerAndRepo(owner: string, repo: string): boolean {
@@ -84,7 +80,7 @@ export function parseGitHubRepoInput(
     repo = safeDecodeSegment(segments[1]).replace(/\.git$/i, '');
 
     const mode = segments[2]?.toLowerCase();
-    if ((mode === 'tree' || mode === 'blob') && segments[3]) {
+    if ((mode === 'tree' || mode === 'blob' || mode === 'commit') && segments[3]) {
       urlBranch = safeDecodeSegment(segments[3]);
       const rest = segments.slice(4).map(safeDecodeSegment);
       const pathSegments = mode === 'blob' ? rest.slice(0, -1) : rest;
@@ -119,30 +115,44 @@ export function parseGitHubRepoInput(
   return { owner, repo, branch, subpath };
 }
 
+/** Names the first form field with text that cannot be used, or returns null. */
+export function findInvalidGitHubField(
+  repo: string,
+  branch: string,
+  subpath: string,
+): 'repo' | 'branch' | 'subpath' | null {
+  if (!parseGitHubRepoInput(repo, { branch: '', subpath: '' })) return 'repo';
+  if (branch.trim() && !normalizeGitHubBranch(branch)) return 'branch';
+  // A single slash means the top folder.
+  if (!/^[\s/\\]*$/.test(subpath) && !normalizeGitHubSubpath(subpath)) return 'subpath';
+  return null;
+}
+
 export function parseGitHubQueryParams(search: string): GitHubRepoTarget | null {
   const params = new URLSearchParams(search);
   const repoParam = params.get('repo')?.trim();
   if (!repoParam) return null;
 
+  if (findInvalidGitHubField(repoParam, params.get('branch') ?? '', params.get('path') ?? '')) {
+    return null;
+  }
   const branchParam = params.get('branch')?.trim() || undefined;
   const pathParam = params.get('path')?.trim() || undefined;
   return parseGitHubRepoInput(repoParam, { branch: branchParam, subpath: pathParam });
 }
 
-export function buildGitHubQueryString(target: GitHubRepoTarget): string {
-  const encodePath = (value: string) =>
-    value
-      .split('/')
-      .map((segment) => encodeURIComponent(segment))
-      .join('/');
+export function encodePathSegments(value: string): string {
+  return value.split('/').map(encodeURIComponent).join('/');
+}
 
+export function buildGitHubQueryString(target: GitHubRepoTarget): string {
   const parts = [`repo=${encodeURIComponent(target.owner)}/${encodeURIComponent(target.repo)}`];
   if (target.branch) {
     parts.push(`branch=${encodeURIComponent(target.branch)}`);
   }
   const normalizedSubpath = normalizeGitHubSubpath(target.subpath);
   if (normalizedSubpath) {
-    parts.push(`path=${encodePath(normalizedSubpath)}`);
+    parts.push(`path=${encodePathSegments(normalizedSubpath)}`);
   }
   return `?${parts.join('&')}`;
 }

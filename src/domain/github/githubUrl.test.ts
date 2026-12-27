@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildGitHubQueryString,
+  findInvalidGitHubField,
   formatGitHubDisplayName,
   parseGitHubQueryParams,
   parseGitHubRepoInput,
@@ -92,6 +93,7 @@ describe('githubUrl domain', () => {
     });
     expect(parseGitHubRepoInput('pmndrs/zustand', { branch: '../../evil' })).toBeNull();
     expect(parseGitHubQueryParams('?repo=pmndrs/zustand&branch=../main')).toBeNull();
+    expect(parseGitHubQueryParams('?repo=pmndrs/zustand&path=../x')).toBeNull();
   });
 
   it('round-trips shareable query params and formats display names', () => {
@@ -106,5 +108,37 @@ describe('githubUrl domain', () => {
     expect(query).toBe('?repo=vercel/next.js&branch=canary&path=packages/next-env');
     expect(parseGitHubQueryParams(query)).toEqual(target);
     expect(formatGitHubDisplayName(target)).toBe('vercel/next.js/packages/next-env');
+  });
+
+  it('opens the version that a commit link names', () => {
+    expect(parseGitHubRepoInput('https://github.com/a/b/commit/abc123')).toEqual({
+      owner: 'a',
+      repo: 'b',
+      branch: 'abc123',
+      subpath: undefined,
+    });
+  });
+
+  it('accepts repository names that start with a dot', () => {
+    for (const input of [
+      'org/.github',
+      'https://github.com/org/.github',
+      'https://github.com/org/.github.git',
+      'github.com/org/.github/tree/main/profile',
+    ]) {
+      expect(parseGitHubRepoInput(input), input).toMatchObject({ owner: 'org', repo: '.github' });
+    }
+    expect(parseGitHubQueryParams('?repo=org/.github')?.repo).toBe('.github');
+    for (const input of ['org/.', 'org/..', 'org/.git']) {
+      expect(parseGitHubRepoInput(input), input).toBeNull();
+    }
+  });
+
+  it('names the form field that is wrong', () => {
+    expect(findInvalidGitHubField('a', '', '')).toBe('repo');
+    expect(findInvalidGitHubField('a/b', 'my branch', '')).toBe('branch');
+    expect(findInvalidGitHubField('a/b', 'main', '../x')).toBe('subpath');
+    expect(findInvalidGitHubField('a/b', 'feat/x', '/packages/react/')).toBeNull();
+    expect(findInvalidGitHubField('a/b', ' ', '/')).toBeNull();
   });
 });
