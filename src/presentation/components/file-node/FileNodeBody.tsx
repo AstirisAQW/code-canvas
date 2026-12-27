@@ -11,6 +11,7 @@ import tsx from 'react-syntax-highlighter/dist/esm/languages/prism/tsx';
 import typescript from 'react-syntax-highlighter/dist/esm/languages/prism/typescript';
 import type { PrismTheme } from '../../../application/syntaxThemeContext';
 import type { FileNodeData } from '../../../domain/types';
+import { isDenseCode } from '../../../domain/workspace/filePolicy';
 
 SyntaxHighlighter.registerLanguage('typescript', typescript);
 SyntaxHighlighter.registerLanguage('tsx', tsx);
@@ -81,7 +82,7 @@ export const FileNodeBody = memo(function FileNodeBody({
   return (
     <div onWheel={handleWheel}>
       <SyntaxHighlighter
-        language={file.language}
+        language={isDenseCode(file.content) ? 'text' : file.language}
         style={syntaxTheme}
         className="custom-scrollbar"
         customStyle={customStyle}

@@ -3,23 +3,29 @@ import { useEdgesState, useNodesState } from '@xyflow/react';
 import { LARGE_REPO_THRESHOLD } from '../domain/github/githubTreeFilter';
 import type { GitHubRepoTarget } from '../domain/github/githubUrl';
 import type {
+  AliasConfigs,
   FileNodeData,
   FocusRequest,
+  FocusView,
   LoadingProgress,
   WorkspaceError,
   WorkspaceLoadSummary,
   WorkspaceSource,
 } from '../domain/types';
-import { throwIfAborted } from '../infrastructure/concurrency';
+import { isAbortError, nextFrame, throwIfAborted } from '../infrastructure/concurrency';
 import { readDirectory, readFileList } from '../infrastructure/fileSystem';
 import {
   downloadGitHubFiles,
+  inspectGitHubFolder,
   inspectGitHubRepository,
+  isFolderListComplete,
   type GitHubRepoInspection,
 } from '../infrastructure/githubRepository';
 import {
   applyNavigationTarget,
   buildFlowGraph,
+  canExpandAllNodes,
+  isInFocusView,
   relayoutByMeasuredSize,
   setAllNodesCollapsed,
   shiftColumnNodesBelow,
@@ -29,12 +35,16 @@ import {
 import { FILE_NODE_METRICS } from '../infrastructure/reactflow/nodeMetrics';
 import { sampleFiles } from '../infrastructure/sampleWorkspace';
 import { createExclusiveLoadRunner } from './exclusiveLoad';
-import type { PendingLayoutUpdate } from './useRelayoutOnMeasureChange';
+import {
+  addHeightChange,
+  removeHeightChange,
+  type PendingLayoutUpdate,
+} from './useRelayoutOnMeasureChange';
 import { useUndoBanner } from './useUndoBanner';
 import {
   formatGitHubError,
   formatWorkspaceError,
-  isAbortError,
+  getSharedLinkError,
   syncUrlWithGitHubTarget,
 } from './workspaceErrors';
 
@@ -46,20 +56,37 @@ const MAX_JUMP_HISTORY = 25;
 interface JumpHistoryEntry {
   path: string;
   name: string;
-  line?: number;
 }
+
+interface WorkspaceState {
+  files: FileNodeData[];
+  directoryName: string | null;
+  activeGitHubTarget: GitHubRepoTarget | null;
+  loadSummary: WorkspaceLoadSummary | null;
+  selectedFilePath: string | null;
+  autoCollapsedNotice: boolean;
+  noEdgesNotice: boolean;
+  nodes: FileFlowNode[];
+  edges: DependencyFlowEdge[];
+}
+
+const EMPTY_WORKSPACE: WorkspaceState = {
+  files: [],
+  directoryName: null,
+  activeGitHubTarget: null,
+  loadSummary: null,
+  selectedFilePath: null,
+  autoCollapsedNotice: false,
+  noEdgesNotice: false,
+  nodes: [],
+  edges: [],
+};
 
 export type InspectGitHubOutcome =
   | { status: 'ready'; inspection: GitHubRepoInspection }
   | { status: 'needs_narrowing'; inspection: GitHubRepoInspection }
   | { status: 'error'; error: WorkspaceError }
   | { status: 'cancelled' };
-
-function nextFrame(): Promise<void> {
-  return new Promise((resolve) => {
-    window.requestAnimationFrame(() => resolve());
-  });
-}
 
 export function useWorkspace() {
   const [nodes, setNodes, onNodesChange] = useNodesState<FileFlowNode>([]);
@@ -71,8 +98,11 @@ export function useWorkspace() {
   const [workspaceId, setWorkspaceId] = useState(0);
   const [loading, setLoading] = useState(false);
   const [loadingProgress, setLoadingProgress] = useState<LoadingProgress | null>(null);
-  const [error, setError] = useState<WorkspaceError | null>(null);
+  const [error, setError] = useState<WorkspaceError | null>(() =>
+    getSharedLinkError(window.location.search),
+  );
   const [loadSummary, setLoadSummary] = useState<WorkspaceLoadSummary | null>(null);
+  const [focusView, setFocusView] = useState<FocusView | null>(null);
   const [autoCollapsedNotice, setAutoCollapsedNotice] = useState(false);
   const [noEdgesNotice, setNoEdgesNotice] = useState(false);
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
@@ -91,7 +121,6 @@ export function useWorkspace() {
   } = useUndoBanner();
 
   const focusNonceRef = useRef(0);
-  const layoutTokenRef = useRef(0);
   const highlightedPathRef = useRef<string | null>(null);
   const highlightTimeoutRef = useRef<number | null>(null);
   const selectedPathRef = useRef<string | null>(null);
@@ -164,13 +193,7 @@ export function useWorkspace() {
         ),
       );
 
-      layoutTokenRef.current += 1;
-      setPendingLayoutUpdate({
-        kind: 'single',
-        nodeId: filePath,
-        previousHeight,
-        token: layoutTokenRef.current,
-      });
+      setPendingLayoutUpdate((current) => addHeightChange(current, filePath, previousHeight));
     },
     [setNodes],
   );
@@ -182,8 +205,35 @@ export function useWorkspace() {
   const shiftColumnForNode = useCallback(
     (nodeId: string, heightDelta: number) => {
       setNodes((currentNodes) => shiftColumnNodesBelow(currentNodes, nodeId, heightDelta));
+      setPendingLayoutUpdate((current) => removeHeightChange(current, nodeId));
     },
     [setNodes],
+  );
+
+  /** Replaces the whole workspace. Opening, closing and restoring a project all use this. */
+  const applyWorkspace = useCallback(
+    (next: WorkspaceState, keepPositions = false) => {
+      setFiles(next.files);
+      setDirectoryName(next.directoryName);
+      setActiveGitHubTarget(next.activeGitHubTarget);
+      syncUrlWithGitHubTarget(next.activeGitHubTarget);
+      setLoadSummary(next.loadSummary);
+      setSelectedFilePath(next.selectedFilePath);
+      setAutoCollapsedNotice(next.autoCollapsedNotice);
+      setNoEdgesNotice(next.noEdgesNotice);
+      setNodes(next.nodes);
+      setEdges(next.edges);
+
+      setError(null);
+      setFocusRequest(null);
+      setFocusView(null);
+      setJumpHistory([]);
+      setRelayoutNonce(0);
+      setSkipAutoLayout(keepPositions);
+      setPendingLayoutUpdate(null);
+      setWorkspaceId((current) => current + 1);
+    },
+    [setEdges, setNodes],
   );
 
   const loadFiles = useCallback(
@@ -193,6 +243,7 @@ export function useWorkspace() {
       summary: WorkspaceLoadSummary | null = null,
       githubTarget: GitHubRepoTarget | null = null,
       signal?: AbortSignal,
+      aliasConfigs?: AliasConfigs,
     ) => {
       throwIfAborted(signal);
       clearLineHighlight();
@@ -202,7 +253,7 @@ export function useWorkspace() {
       await nextFrame();
       throwIfAborted(signal);
 
-      const graph = buildFlowGraph(nextFiles, toggleFileCollapsed);
+      const graph = buildFlowGraph(nextFiles, toggleFileCollapsed, aliasConfigs);
       setLoadingProgress({
         phase: 'layout',
         current: nextFiles.length,
@@ -211,24 +262,19 @@ export function useWorkspace() {
       await nextFrame();
       throwIfAborted(signal);
 
-      setFiles(nextFiles);
-      setDirectoryName(name);
-      setActiveGitHubTarget(githubTarget);
-      syncUrlWithGitHubTarget(githubTarget);
-      setLoadSummary(summary);
-      setAutoCollapsedNotice(graph.autoCollapsed);
-      setNoEdgesNotice(nextFiles.length > 1 && graph.edges.length === 0);
-      setWorkspaceId((current) => current + 1);
-      setSelectedFilePath(null);
-      setFocusRequest(null);
-      setJumpHistory([]);
-      setRelayoutNonce(0);
-      setSkipAutoLayout(false);
-      setPendingLayoutUpdate(null);
-      setNodes(graph.nodes);
-      setEdges(graph.edges);
+      applyWorkspace({
+        files: nextFiles,
+        directoryName: name,
+        activeGitHubTarget: githubTarget,
+        loadSummary: summary,
+        selectedFilePath: null,
+        autoCollapsedNotice: graph.autoCollapsed,
+        noEdgesNotice: nextFiles.length > 1 && graph.edges.length === 0,
+        nodes: graph.nodes,
+        edges: graph.edges,
+      });
     },
-    [clearLineHighlight, clearUndoBanner, setEdges, setNodes, toggleFileCollapsed],
+    [applyWorkspace, clearLineHighlight, clearUndoBanner, toggleFileCollapsed],
   );
 
   const loadSampleData = useCallback(async (): Promise<number> => {
@@ -267,14 +313,14 @@ export function useWorkspace() {
           setLoadingProgress({ phase: 'reading', current: 0, total: 0 });
           markStarted();
 
-          const { files: loadedFiles, summary } = await readDirectory(dirHandle, {
+          const { files: loadedFiles, summary, aliasConfigs } = await readDirectory(dirHandle, {
             signal,
             onProgress: (current, total) => {
               setLoadingProgress({ phase: 'reading', current, total });
             },
           });
 
-          await loadFiles(loadedFiles, dirHandle.name, summary, null, signal);
+          await loadFiles(loadedFiles, dirHandle.name, summary, null, signal, aliasConfigs);
           return { status: 'opened' as const, fileCount: loadedFiles.length };
         } catch (caughtError) {
           if (isAbortError(caughtError)) {
@@ -298,17 +344,19 @@ export function useWorkspace() {
           setLoadingSource('local');
           setLoadingProgress({ phase: 'reading', current: 0, total: fileList.length });
 
-          const { directoryName: name, files: loadedFiles, summary } = await readFileList(
-            fileList,
-            {
-              signal,
-              onProgress: (current, total) => {
-                setLoadingProgress({ phase: 'reading', current, total });
-              },
+          const {
+            directoryName: name,
+            files: loadedFiles,
+            summary,
+            aliasConfigs,
+          } = await readFileList(fileList, {
+            signal,
+            onProgress: (current, total) => {
+              setLoadingProgress({ phase: 'reading', current, total });
             },
-          );
+          });
 
-          await loadFiles(loadedFiles, name, summary, null, signal);
+          await loadFiles(loadedFiles, name, summary, null, signal, aliasConfigs);
           return loadedFiles.length;
         } catch (caughtError) {
           if (!isAbortError(caughtError)) {
@@ -321,9 +369,9 @@ export function useWorkspace() {
     [loadFiles],
   );
 
-  const inspectGitHubRepo = useCallback(
+  const runGitHubInspection = useCallback(
     async (
-      target: GitHubRepoTarget,
+      inspect: (signal: AbortSignal) => Promise<GitHubRepoInspection>,
       options: { showGlobalError?: boolean; signal?: AbortSignal } = {},
     ): Promise<InspectGitHubOutcome> => {
       const showCanvasLoading = Boolean(options.showGlobalError);
@@ -336,8 +384,11 @@ export function useWorkspace() {
           }
 
           try {
-            const inspection = await inspectGitHubRepository(target, { signal });
-            if (inspection.matched.length > LARGE_REPO_THRESHOLD || inspection.truncated) {
+            const inspection = await inspect(signal);
+            if (
+              inspection.matched.length > LARGE_REPO_THRESHOLD ||
+              !isFolderListComplete(inspection, inspection.initialSubpath)
+            ) {
               return { status: 'needs_narrowing' as const, inspection };
             }
             return { status: 'ready' as const, inspection };
@@ -358,6 +409,18 @@ export function useWorkspace() {
     [],
   );
 
+  const inspectGitHubRepo = useCallback(
+    (target: GitHubRepoTarget, options?: { showGlobalError?: boolean; signal?: AbortSignal }) =>
+      runGitHubInspection((signal) => inspectGitHubRepository(target, { signal }), options),
+    [runGitHubInspection],
+  );
+
+  const inspectGitHubRepoFolder = useCallback(
+    (inspection: GitHubRepoInspection, subpath: string) =>
+      runGitHubInspection((signal) => inspectGitHubFolder(inspection, subpath, { signal })),
+    [runGitHubInspection],
+  );
+
   const downloadGitHubRepo = useCallback(
     async (
       inspection: GitHubRepoInspection,
@@ -371,7 +434,7 @@ export function useWorkspace() {
             setLoadingSource('github');
             setLoadingProgress({ phase: 'reading', current: 0, total: 0 });
 
-            const { files: loadedFiles, summary, displayName, resolvedTarget } =
+            const { files: loadedFiles, summary, aliasConfigs, displayName, resolvedTarget } =
               await downloadGitHubFiles(inspection, {
                 subpath: options.subpath,
                 maxFiles: options.maxFiles,
@@ -381,7 +444,14 @@ export function useWorkspace() {
                 },
               });
 
-            await loadFiles(loadedFiles, displayName, summary, resolvedTarget, signal);
+            await loadFiles(
+              loadedFiles,
+              displayName,
+              summary,
+              resolvedTarget,
+              signal,
+              aliasConfigs,
+            );
             return { status: 'opened' as const, fileCount: loadedFiles.length };
           } catch (caughtError) {
             if (isAbortError(caughtError)) {
@@ -405,7 +475,7 @@ export function useWorkspace() {
           ? { ...node, data: { ...node.data, highlightedLine: null } }
           : node,
       );
-      const snapshot = {
+      const snapshot: WorkspaceState = {
         files,
         directoryName,
         activeGitHubTarget,
@@ -418,45 +488,18 @@ export function useWorkspace() {
       };
 
       clearLineHighlight();
-      setFiles([]);
-      setDirectoryName(null);
-      setActiveGitHubTarget(null);
-      syncUrlWithGitHubTarget(null);
-      setLoadSummary(null);
-      setAutoCollapsedNotice(false);
-      setNoEdgesNotice(false);
-      setError(null);
-      setSelectedFilePath(null);
-      setFocusRequest(null);
-      setJumpHistory([]);
-      setRelayoutNonce(0);
-      setSkipAutoLayout(false);
-      setPendingLayoutUpdate(null);
-      setNodes([]);
-      setEdges([]);
-      setWorkspaceId((current) => current + 1);
+      applyWorkspace(EMPTY_WORKSPACE);
 
       if (snapshot.directoryName) {
         showUndoBanner(`Closed "${snapshot.directoryName}"`, () => {
-          setFiles(snapshot.files);
-          setDirectoryName(snapshot.directoryName);
-          setActiveGitHubTarget(snapshot.activeGitHubTarget);
-          syncUrlWithGitHubTarget(snapshot.activeGitHubTarget);
-          setLoadSummary(snapshot.loadSummary);
-          setSelectedFilePath(snapshot.selectedFilePath);
-          setAutoCollapsedNotice(snapshot.autoCollapsedNotice);
-          setNoEdgesNotice(snapshot.noEdgesNotice);
-          setRelayoutNonce(0);
-          setSkipAutoLayout(true);
-          setNodes(snapshot.nodes);
-          setEdges(snapshot.edges);
-          setWorkspaceId((current) => current + 1);
+          applyWorkspace(snapshot, true);
           onRestored?.(snapshot.files.length);
         });
       }
     },
     [
       activeGitHubTarget,
+      applyWorkspace,
       autoCollapsedNotice,
       clearLineHighlight,
       directoryName,
@@ -466,8 +509,6 @@ export function useWorkspace() {
       noEdgesNotice,
       nodes,
       selectedFilePath,
-      setEdges,
-      setNodes,
       showUndoBanner,
     ],
   );
@@ -489,6 +530,8 @@ export function useWorkspace() {
     [nodes],
   );
 
+  const canExpandAll = useMemo(() => canExpandAllNodes(nodes), [nodes]);
+
   const applyBulkCollapse = useCallback(
     (shouldExpand: boolean) => {
       const previousPositions = new Map(nodes.map((node) => [node.id, { ...node.position }]));
@@ -501,12 +544,11 @@ export function useWorkspace() {
 
       setNodes((currentNodes) => setAllNodesCollapsed(currentNodes, !shouldExpand));
 
-      layoutTokenRef.current += 1;
-      setPendingLayoutUpdate({ kind: 'all', token: layoutTokenRef.current });
+      setPendingLayoutUpdate({ kind: 'all' });
 
       if (nodes.length > 0) {
         showUndoBanner(shouldExpand ? 'Expanded all nodes' : 'Collapsed all nodes', () => {
-          setPendingLayoutUpdate(null);
+          setPendingLayoutUpdate({ kind: 'measure' });
           setAutoCollapsedNotice(previousAutoCollapsed);
           setNodes((currentNodes) =>
             currentNodes.map((node) => ({
@@ -583,14 +625,16 @@ export function useWorkspace() {
       setNodes((currentNodes) => applyNavigationTarget(currentNodes, filePath, line));
 
       if (willAutoExpand) {
-        layoutTokenRef.current += 1;
-        setPendingLayoutUpdate({
-          kind: 'single',
-          nodeId: filePath,
-          previousHeight: targetNode?.measured?.height ?? FILE_NODE_METRICS.headerHeight,
-          token: layoutTokenRef.current,
-        });
+        const previousHeight = targetNode?.measured?.height ?? FILE_NODE_METRICS.headerHeight;
+        setPendingLayoutUpdate((current) => addHeightChange(current, filePath, previousHeight));
       }
+
+      // A jump to a hidden file moves the focus view there.
+      setFocusView((current) =>
+        !current || isInFocusView(edges, current.path, filePath)
+          ? current
+          : { path: filePath, shouldFit: false },
+      );
 
       setSelectedFilePath(filePath);
       focusNonceRef.current += 1;
@@ -602,7 +646,7 @@ export function useWorkspace() {
         }, LINE_HIGHLIGHT_DURATION_MS);
       }
     },
-    [clearLineHighlight, setNodes],
+    [clearLineHighlight, edges, setNodes],
   );
 
   const jumpToLocation = useCallback(
@@ -616,7 +660,7 @@ export function useWorkspace() {
     if (jumpHistory.length === 0) return;
     const previous = jumpHistory[jumpHistory.length - 1];
     setJumpHistory((prev) => prev.slice(0, -1));
-    navigateToLocation(previous.path, previous.line, false);
+    navigateToLocation(previous.path, undefined, false);
   }, [jumpHistory, navigateToLocation]);
 
   const clearSelection = useCallback(() => {
@@ -638,6 +682,20 @@ export function useWorkspace() {
     },
     [clearLineHighlight],
   );
+
+  const enterFocusView = useCallback(
+    (filePath: string) => {
+      const hasConnections = edges.some(
+        (edge) => edge.source === filePath || edge.target === filePath,
+      );
+      if (hasConnections) setFocusView({ path: filePath, shouldFit: true });
+    },
+    [edges],
+  );
+
+  const exitFocusView = useCallback(() => {
+    setFocusView(null);
+  }, []);
 
   const clearFocusRequest = useCallback(() => {
     setFocusRequest(null);
@@ -662,7 +720,9 @@ export function useWorkspace() {
     undoBanner,
     selectedFilePath,
     areAllCollapsed,
+    canExpandAll,
     focusRequest,
+    focusView,
     relayoutNonce,
     skipAutoLayout,
     pendingLayoutUpdate,
@@ -674,10 +734,12 @@ export function useWorkspace() {
     openFolder,
     openFolderFromFileList,
     inspectGitHubRepo,
+    inspectGitHubRepoFolder,
     downloadGitHubRepo,
     cancelLoading,
     closeWorkspace,
     dismissError,
+    reportError: setError,
     dismissAutoCollapsedNotice,
     dismissNoEdgesNotice,
     clearUndoBanner,
@@ -694,5 +756,7 @@ export function useWorkspace() {
     clearSelection,
     handleGraphSelectionChange,
     clearFocusRequest,
+    enterFocusView,
+    exitFocusView,
   };
 }

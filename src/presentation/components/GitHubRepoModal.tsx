@@ -8,15 +8,24 @@ import {
   Loader2,
   X,
 } from 'lucide-react';
+import { useCloseOnEscape } from '../../application/useCloseOnEscape';
 import { useSyntaxTheme } from '../../application/useSyntaxTheme';
 import type { InspectGitHubOutcome } from '../../application/useWorkspace';
+import { INVALID_FIELD_ERRORS } from '../../application/workspaceErrors';
 import {
   LARGE_REPO_THRESHOLD,
   summarizeSubfolders,
 } from '../../domain/github/githubTreeFilter';
-import { parseGitHubRepoInput, type GitHubRepoTarget } from '../../domain/github/githubUrl';
+import {
+  findInvalidGitHubField,
+  parseGitHubRepoInput,
+  type GitHubRepoTarget,
+} from '../../domain/github/githubUrl';
 import type { WorkspaceError } from '../../domain/types';
-import type { GitHubRepoInspection } from '../../infrastructure/githubRepository';
+import {
+  isFolderListComplete,
+  type GitHubRepoInspection,
+} from '../../infrastructure/githubRepository';
 import { cn } from '../theme/cn';
 import { trapModalTabKey } from '../theme/modalFocus';
 
@@ -24,6 +33,10 @@ interface GitHubRepoModalProps {
   initialInspection: GitHubRepoInspection | null;
   onClose: () => void;
   onInspect: (target: GitHubRepoTarget) => Promise<InspectGitHubOutcome>;
+  onInspectFolder: (
+    inspection: GitHubRepoInspection,
+    subpath: string,
+  ) => Promise<InspectGitHubOutcome>;
   onLoadSelection: (
     inspection: GitHubRepoInspection,
     options: { subpath?: string; maxFiles?: number },
@@ -47,6 +60,7 @@ export function GitHubRepoModal({
   initialInspection,
   onClose,
   onInspect,
+  onInspectFolder,
   onLoadSelection,
 }: GitHubRepoModalProps) {
   const { themeName } = useSyntaxTheme();
@@ -74,22 +88,14 @@ export function GitHubRepoModal({
     }
   }, [inspection]);
 
-  useEffect(() => {
-    function handleWindowKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-      }
-    }
-
-    window.addEventListener('keydown', handleWindowKeyDown);
-    return () => window.removeEventListener('keydown', handleWindowKeyDown);
-  }, [onClose]);
+  useCloseOnEscape(onClose);
 
   const folderSummary = useMemo(() => {
     if (!inspection) return null;
     return summarizeSubfolders(inspection.tree, currentSubpath || undefined);
   }, [currentSubpath, inspection]);
+
+  const isListComplete = !inspection || isFolderListComplete(inspection, currentSubpath);
 
   const breadcrumbSegments = useMemo(
     () => (currentSubpath ? currentSubpath.split('/').filter(Boolean) : []),
@@ -111,16 +117,14 @@ export function GitHubRepoModal({
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    const invalidField = findInvalidGitHubField(repoInput, branchInput, subpathInput);
     const target = parseGitHubRepoInput(repoInput, {
       branch: branchInput,
       subpath: subpathInput,
     });
 
-    if (!target) {
-      setInlineError({
-        title: 'Invalid GitHub repository',
-        message: 'Enter owner/repo or a valid https://github.com/owner/repo URL.',
-      });
+    if (invalidField || !target) {
+      setInlineError(INVALID_FIELD_ERRORS[invalidField ?? 'repo']);
       return;
     }
 
@@ -149,12 +153,34 @@ export function GitHubRepoModal({
     });
   };
 
-  const handleFolderClick = async (folderSubpath: string, fileCount: number) => {
+  const handleOpenFolder = async (subpath: string, loadWhenSmall = false) => {
     if (!inspection) return;
-    if (fileCount <= LARGE_REPO_THRESHOLD) {
-      await onLoadSelection(inspection, { subpath: folderSubpath });
+    let current = inspection;
+    setInlineError(null);
+
+    if (!isFolderListComplete(current, subpath)) {
+      setInspecting(true);
+      const outcome = await onInspectFolder(current, subpath);
+      setInspecting(false);
+      if (outcome.status === 'cancelled') return;
+      if (outcome.status === 'error') {
+        setInlineError(outcome.error);
+        return;
+      }
+      current = outcome.inspection;
+      setInspection(current);
+    }
+
+    const { totalFiles } = summarizeSubfolders(current.tree, subpath);
+    if (
+      loadWhenSmall &&
+      totalFiles > 0 &&
+      totalFiles <= LARGE_REPO_THRESHOLD &&
+      isFolderListComplete(current, subpath)
+    ) {
+      await onLoadSelection(current, { subpath });
     } else {
-      setCurrentSubpath(folderSubpath);
+      setCurrentSubpath(subpath);
     }
   };
 
@@ -187,6 +213,27 @@ export function GitHubRepoModal({
     isLight
       ? 'border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50'
       : 'border-neutral-700 bg-neutral-900 text-neutral-200 hover:bg-neutral-800',
+  );
+
+  const errorBox = inlineError && (
+    <div
+      role="alert"
+      className={cn(
+        'flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs',
+        isLight
+          ? 'border-red-200 bg-red-50 text-red-900'
+          : 'border-red-900/70 bg-[#1f1212] text-red-100',
+      )}
+    >
+      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" aria-hidden="true" />
+      <div className="min-w-0 flex-1">
+        <p className="font-semibold">{inlineError.title}</p>
+        <p className="mt-0.5 leading-relaxed opacity-90">{inlineError.message}</p>
+        {inlineError.recoveryHint && (
+          <p className="mt-1 opacity-80">{inlineError.recoveryHint}</p>
+        )}
+      </div>
+    </div>
   );
 
   return (
@@ -305,26 +352,7 @@ export function GitHubRepoModal({
                 </div>
               </div>
 
-              {inlineError && (
-                <div
-                  role="alert"
-                  className={cn(
-                    'flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs',
-                    isLight
-                      ? 'border-red-200 bg-red-50 text-red-900'
-                      : 'border-red-900/70 bg-[#1f1212] text-red-100',
-                  )}
-                >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" aria-hidden="true" />
-                  <div className="min-w-0 flex-1">
-                    <p className="font-semibold">{inlineError.title}</p>
-                    <p className="mt-0.5 leading-relaxed opacity-90">{inlineError.message}</p>
-                    {inlineError.recoveryHint && (
-                      <p className="mt-1 opacity-80">{inlineError.recoveryHint}</p>
-                    )}
-                  </div>
-                </div>
-              )}
+              {errorBox}
             </div>
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
@@ -357,15 +385,18 @@ export function GitHubRepoModal({
               )}
             >
               <p className="font-semibold tabular-nums">
-                {folderSummary?.totalFiles ?? 0} supported files in{' '}
+                {folderSummary?.totalFiles ?? 0}
+                {isListComplete ? '' : '+'} supported files in{' '}
                 <span className="font-mono">
                   {inspection.owner}/{inspection.repo}
                 </span>{' '}
                 <span className="font-mono opacity-80">({inspection.branch})</span>
               </p>
               <p className="mt-0.5 leading-relaxed opacity-90">
-                {inspection.truncated
-                  ? 'GitHub truncated this very large tree. Pick a subfolder to load cleanly.'
+                {inspecting
+                  ? 'Reading this folder from GitHub...'
+                  : !isListComplete
+                  ? 'GitHub did not list every file here. Choose a subfolder for a complete map.'
                   : `Repositories over ${LARGE_REPO_THRESHOLD} files load faster when scoped to a subfolder.`}
               </p>
             </div>
@@ -378,7 +409,8 @@ export function GitHubRepoModal({
             >
               <button
                 type="button"
-                onClick={() => setCurrentSubpath('')}
+                disabled={inspecting}
+                onClick={() => void handleOpenFolder('')}
                 className={cn(
                   'rounded px-1.5 py-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
                   currentSubpath === ''
@@ -398,7 +430,8 @@ export function GitHubRepoModal({
                     <ChevronRight className="h-3 w-3 opacity-60" aria-hidden="true" />
                     <button
                       type="button"
-                      onClick={() => setCurrentSubpath(pathUpToHere)}
+                      disabled={inspecting}
+                      onClick={() => void handleOpenFolder(pathUpToHere)}
                       className={cn(
                         'rounded px-1.5 py-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
                         isLast
@@ -424,12 +457,15 @@ export function GitHubRepoModal({
               {folderSummary && folderSummary.folders.length > 0 ? (
                 <ul role="list" className="space-y-0.5">
                   {folderSummary.folders.map((folder) => {
-                    const canLoadDirectly = folder.fileCount <= LARGE_REPO_THRESHOLD;
+                    const isCountKnown = isFolderListComplete(inspection, folder.subpath);
+                    const canLoadDirectly =
+                      isCountKnown && folder.fileCount <= LARGE_REPO_THRESHOLD;
                     return (
                       <li key={folder.subpath}>
                         <button
                           type="button"
-                          onClick={() => void handleFolderClick(folder.subpath, folder.fileCount)}
+                          disabled={inspecting}
+                          onClick={() => void handleOpenFolder(folder.subpath, true)}
                           className={cn(
                             'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
                             isLight ? 'hover:bg-white' : 'hover:bg-white/5',
@@ -447,7 +483,9 @@ export function GitHubRepoModal({
                           </span>
                           <span className="flex shrink-0 items-center gap-2 tabular-nums">
                             <span className={isLight ? 'text-neutral-600' : 'text-neutral-400'}>
-                              {folder.fileCount} {folder.fileCount === 1 ? 'file' : 'files'}
+                              {isCountKnown || folder.fileCount > 0
+                                ? `${folder.fileCount}${isCountKnown ? '' : '+'} ${folder.fileCount === 1 ? 'file' : 'files'}`
+                                : 'Not counted'}
                             </span>
                             <span
                               className={cn(
@@ -482,9 +520,12 @@ export function GitHubRepoModal({
               )}
             </div>
 
+            {errorBox && <div className="mt-3">{errorBox}</div>}
+
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
+                disabled={inspecting}
                 onClick={() => {
                   setInspection(null);
                   setCurrentSubpath('');
@@ -501,7 +542,7 @@ export function GitHubRepoModal({
               {folderSummary && folderSummary.totalFiles <= LARGE_REPO_THRESHOLD ? (
                 <button
                   type="button"
-                  disabled={folderSummary.totalFiles === 0}
+                  disabled={inspecting || folderSummary.totalFiles === 0}
                   onClick={() => void handleLoadCurrentScope()}
                   className="rounded-md bg-blue-600 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50"
                 >
@@ -511,6 +552,7 @@ export function GitHubRepoModal({
               ) : (
                 <button
                   type="button"
+                  disabled={inspecting}
                   onClick={() => void handleLoadCurrentScope(LARGE_REPO_THRESHOLD)}
                   className={secondaryButtonClass}
                 >

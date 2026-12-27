@@ -46,6 +46,9 @@ function CodeCanvasApp() {
     jumpToLocation,
     jumpBack,
     clearSelection,
+    focusView,
+    enterFocusView,
+    exitFocusView,
   } = workspace;
 
   const handleAfterJump = useCallback((announcement: string) => {
@@ -182,12 +185,24 @@ function CodeCanvasApp() {
       setIsTraceDrawerOpen(false);
       return true;
     }
+    if (focusView) {
+      exitFocusView();
+      return true;
+    }
     if (selectedFilePath) {
       handleClearSelection();
       return true;
     }
     return false;
-  }, [effectiveTraceDrawerOpen, handleClearSelection, isLegendOpen, isSidebarOpen, selectedFilePath]);
+  }, [
+    effectiveTraceDrawerOpen,
+    exitFocusView,
+    focusView,
+    handleClearSelection,
+    isLegendOpen,
+    isSidebarOpen,
+    selectedFilePath,
+  ]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -246,6 +261,20 @@ function CodeCanvasApp() {
       }
 
       if (
+        event.key.toLowerCase() === 'f' &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        selectedFilePath &&
+        !searchPalette.isOpen &&
+        !isEditableElement(event.target)
+      ) {
+        event.preventDefault();
+        enterFocusView(selectedFilePath);
+        return;
+      }
+
+      if (
         event.key === '?' &&
         !event.ctrlKey &&
         !event.metaKey &&
@@ -269,6 +298,7 @@ function CodeCanvasApp() {
     canJumpBack,
     closeTopmostOverlay,
     directoryName,
+    enterFocusView,
     isGitHubModalOpen,
     jumpBack,
     searchPalette.isOpen,
@@ -337,6 +367,7 @@ function CodeCanvasApp() {
         loadingProgress={workspace.loadingProgress}
         error={workspace.error}
         onDismissError={workspace.dismissError}
+        onError={workspace.reportError}
         undoBanner={workspace.undoBanner}
         onDismissUndo={workspace.clearUndoBanner}
         onPauseUndoTimer={workspace.pauseUndoTimer}
@@ -363,6 +394,9 @@ function CodeCanvasApp() {
         onClearSelection={handleClearSelection}
         focusRequest={workspace.focusRequest}
         onFocusComplete={workspace.clearFocusRequest}
+        focusView={focusView}
+        onEnterFocusView={enterFocusView}
+        onExitFocusView={exitFocusView}
         selectedFilePath={workspace.selectedFilePath}
         onSelectionChange={workspace.handleGraphSelectionChange}
         relayoutNonce={workspace.relayoutNonce}
@@ -373,6 +407,7 @@ function CodeCanvasApp() {
         onShiftColumnForNode={workspace.shiftColumnForNode}
         onClearPendingLayoutUpdate={workspace.clearPendingLayoutUpdate}
         areAllCollapsed={workspace.areAllCollapsed}
+        canExpandAll={workspace.canExpandAll}
         onToggleCollapseAll={workspace.toggleCollapseAll}
         onExpandAll={workspace.expandAllNodes}
         canSearch={searchPalette.canSearch}
@@ -387,6 +422,7 @@ function CodeCanvasApp() {
           initialInspection={pendingGitHubInspection}
           onClose={dismissGitHubModal}
           onInspect={workspace.inspectGitHubRepo}
+          onInspectFolder={workspace.inspectGitHubRepoFolder}
           onLoadSelection={handleLoadGitHubSelection}
         />
       )}

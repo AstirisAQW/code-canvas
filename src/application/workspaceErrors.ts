@@ -1,9 +1,38 @@
-import { buildGitHubQueryString, type GitHubRepoTarget } from '../domain/github/githubUrl';
+import {
+  buildGitHubQueryString,
+  findInvalidGitHubField,
+  type GitHubRepoTarget,
+} from '../domain/github/githubUrl';
 import type { WorkspaceError } from '../domain/types';
 import { GitHubLoadError } from '../infrastructure/githubRepository';
 
-export function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === 'AbortError';
+export const INVALID_FIELD_ERRORS: Record<'repo' | 'branch' | 'subpath', WorkspaceError> = {
+  repo: {
+    title: 'Invalid GitHub repository',
+    message: 'Enter owner/repo or a valid https://github.com/owner/repo URL.',
+  },
+  branch: {
+    title: 'Invalid branch',
+    message: 'A branch name cannot contain spaces, or "." or ".." as a part.',
+  },
+  subpath: {
+    title: 'Invalid folder',
+    message: 'Enter a folder inside the repository, such as packages/react, without "." or "..".',
+  },
+};
+
+/** Finds what is wrong in a shared `?repo=` address. Returns null for a valid or normal address. */
+export function getSharedLinkError(search: string): WorkspaceError | null {
+  const params = new URLSearchParams(search);
+  const repo = params.get('repo')?.trim();
+  if (!repo) return null;
+  const field = findInvalidGitHubField(repo, params.get('branch') ?? '', params.get('path') ?? '');
+  return (
+    field && {
+      ...INVALID_FIELD_ERRORS[field],
+      recoveryHint: 'The link you opened is not correct. Check it, or open a repository here.',
+    }
+  );
 }
 
 export function formatWorkspaceError(caughtError: unknown): WorkspaceError {
@@ -55,6 +84,13 @@ export function formatGitHubError(caughtError: unknown): WorkspaceError {
         title: 'Branch not found',
         message: caughtError.message,
         recoveryHint: 'Leave the branch field blank to use the repository default branch.',
+      };
+    }
+    if (caughtError.code === 'invalid_folder') {
+      return {
+        title: 'Folder not found',
+        message: caughtError.message,
+        recoveryHint: 'Check the folder name and its capital letters, or leave the folder blank.',
       };
     }
     if (caughtError.code === 'empty_repo') {

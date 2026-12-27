@@ -3,7 +3,10 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   HelpCircle,
+  ImageDown,
+  Layers,
   LayoutGrid,
+  Loader2,
   Moon,
   PanelLeft,
   Search,
@@ -24,11 +27,17 @@ interface CanvasToolbarProps {
   fileCount: number;
   canSearch: boolean;
   areAllCollapsed: boolean;
+  canExpandAll: boolean;
+  isFocusView: boolean;
+  isExporting: boolean;
+  canExport: boolean;
   onToggleSidebar: () => void;
   onToggleLegend: () => void;
   onCloseLegend: () => void;
   onRelayout: () => void;
   onToggleCollapseAll: () => void;
+  onExitFocusView: () => void;
+  onExport: () => void;
   onOpenSearch: () => void;
 }
 
@@ -41,11 +50,17 @@ export function CanvasToolbar({
   fileCount,
   canSearch,
   areAllCollapsed,
+  canExpandAll,
+  isFocusView,
+  isExporting,
+  canExport,
   onToggleSidebar,
   onToggleLegend,
   onCloseLegend,
   onRelayout,
   onToggleCollapseAll,
+  onExitFocusView,
+  onExport,
   onOpenSearch,
 }: CanvasToolbarProps) {
   const { toggleTheme } = useSyntaxTheme();
@@ -62,7 +77,13 @@ export function CanvasToolbar({
     isLight ? 'hover:bg-neutral-100' : 'hover:bg-neutral-800',
   );
 
-  const collapseLabel = areAllCollapsed ? 'Expand all file nodes' : 'Collapse all file nodes';
+  const exportLabel = isFocusView ? 'Export this view as PNG' : 'Export the whole map as PNG';
+  const isExpandBlocked = areAllCollapsed && !canExpandAll;
+  const collapseLabel = isExpandBlocked
+    ? 'Too much code to expand at once. Expand cards one at a time.'
+    : areAllCollapsed
+      ? 'Expand all file nodes'
+      : 'Collapse all file nodes';
   const nextThemeLabel = isLight ? 'Switch to dark theme' : 'Switch to light theme';
 
   return (
@@ -115,31 +136,65 @@ export function CanvasToolbar({
             className="flex divide-x overflow-hidden rounded-lg border shadow-md"
             style={groupStyle}
           >
-            <button
-              type="button"
-              onClick={onRelayout}
-              aria-label="Auto-arrange nodes and fit view"
-              className={buttonClass}
-              title="Auto-arrange nodes and fit view"
-            >
-              <LayoutGrid className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Arrange</span>
-            </button>
+            {isFocusView ? (
+              <button
+                type="button"
+                onClick={onExitFocusView}
+                aria-label="Show all files"
+                className={buttonClass}
+                title="Show all files (Esc)"
+              >
+                <Layers className="h-4 w-4" aria-hidden="true" />
+                <span>Show all</span>
+                <kbd className="font-mono text-[11px] opacity-75">Esc</kbd>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={onRelayout}
+                  aria-label="Auto-arrange nodes and fit view"
+                  className={buttonClass}
+                  title="Auto-arrange nodes and fit view"
+                >
+                  <LayoutGrid className="h-4 w-4" aria-hidden="true" />
+                  <span className="hidden sm:inline">Arrange</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleCollapseAll}
+                  disabled={isExpandBlocked}
+                  aria-label={collapseLabel}
+                  className={cn(buttonClass, 'disabled:opacity-50')}
+                  style={{ borderColor: graphColors.controlsBorder }}
+                  title={collapseLabel}
+                >
+                  {areAllCollapsed ? (
+                    <ChevronsUpDown className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <ChevronsDownUp className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  <span className="hidden sm:inline">{areAllCollapsed ? 'Expand' : 'Collapse'}</span>
+                </button>
+              </>
+            )}
 
             <button
               type="button"
-              onClick={onToggleCollapseAll}
-              aria-label={collapseLabel}
-              className={buttonClass}
+              onClick={onExport}
+              disabled={!canExport}
+              aria-label={exportLabel}
+              className={cn(buttonClass, 'disabled:opacity-50')}
               style={{ borderColor: graphColors.controlsBorder }}
-              title={collapseLabel}
+              title={exportLabel}
             >
-              {areAllCollapsed ? (
-                <ChevronsUpDown className="h-4 w-4" aria-hidden="true" />
+              {isExporting ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
               ) : (
-                <ChevronsDownUp className="h-4 w-4" aria-hidden="true" />
+                <ImageDown className="h-4 w-4" aria-hidden="true" />
               )}
-              <span className="hidden sm:inline">{areAllCollapsed ? 'Expand' : 'Collapse'}</span>
+              <span className="hidden sm:inline">{isExporting ? 'Exporting...' : 'Export'}</span>
             </button>
           </div>
         )}
@@ -272,6 +327,10 @@ export function CanvasToolbar({
                   <dd className="font-mono">T</dd>
                 </div>
                 <div className="flex items-center justify-between gap-2">
+                  <dt>Focus on selected file</dt>
+                  <dd className="font-mono">F</dd>
+                </div>
+                <div className="flex items-center justify-between gap-2">
                   <dt>Jump back</dt>
                   <dd className="font-mono">Alt+←</dd>
                 </div>
@@ -292,7 +351,7 @@ export function CanvasToolbar({
                     : 'border-neutral-800 text-neutral-400',
                 )}
               >
-                Traces relative ES imports &amp; re-exports. Repos over 25 files open collapsed.
+                Traces relative and alias (@/) imports &amp; re-exports. Repos over 25 files open collapsed.
               </p>
             </div>
           )}

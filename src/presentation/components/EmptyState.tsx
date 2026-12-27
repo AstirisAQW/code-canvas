@@ -175,7 +175,7 @@ export function EmptyState({
           <p className="mb-4 text-sm leading-relaxed" style={{ color: graphColors.emptyBodyText }}>
             {allFailedToRead
               ? `Failed to read ${readErrorCount} ${readErrorCount === 1 ? 'file' : 'files'}. Check folder permissions or your connection and try again.`
-              : `${skippedPolicyCount > 0 ? `Skipped ${skippedPolicyCount} config, unsupported, or >512 KB files. ` : ''}${readErrorCount > 0 ? `${readErrorCount} ${readErrorCount === 1 ? 'file' : 'files'} could not be read. ` : ''}Code Canvas reads ${ALLOWED_EXTENSIONS.join(', ')} source files (excluding lockfiles and root configs).`}
+              : `${skippedPolicyCount > 0 ? `Skipped ${skippedPolicyCount} config, unsupported, or >512 KB files. ` : ''}${readErrorCount > 0 ? `${readErrorCount} ${readErrorCount === 1 ? 'file' : 'files'} could not be read. ` : ''}Code Canvas reads ${ALLOWED_EXTENSIONS.join(', ')} source files (settings files such as package.json are left out in every folder).`}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3">
             <button
@@ -185,6 +185,19 @@ export function EmptyState({
             >
               <FolderOpen className="h-4 w-4" aria-hidden="true" />
               Open Another Folder
+            </button>
+            <button
+              type="button"
+              onClick={onOpenGitHub}
+              className={cn(
+                'inline-flex items-center justify-center gap-2 rounded-md border px-4 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
+                isLight
+                  ? 'border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50'
+                  : 'border-neutral-700 bg-neutral-900 text-neutral-200 hover:bg-neutral-800',
+              )}
+            >
+              <GitHubMark className="h-4 w-4" />
+              Open GitHub Repo
             </button>
             <button
               type="button"

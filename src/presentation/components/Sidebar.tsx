@@ -219,6 +219,16 @@ export function Sidebar({
                 )}
               </div>
 
+              {loadSummary?.listIncomplete && (
+                <p
+                  role="status"
+                  className={cn('mb-3 text-xs', isLight ? 'text-amber-800' : 'text-amber-300')}
+                >
+                  GitHub did not list every file, so some can be missing. Open a smaller folder for a
+                  complete map.
+                </p>
+              )}
+
               {files.length > 0 && (
                 <button
                   type="button"

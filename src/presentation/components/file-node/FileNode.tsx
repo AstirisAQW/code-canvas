@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from 'react';
-import { useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
+import type { NodeProps } from '@xyflow/react';
 import { useSyntaxTheme } from '../../../application/useSyntaxTheme';
 import type { FileFlowNode } from '../../../infrastructure/reactflow/graphAdapter';
 import { FILE_NODE_METRICS } from '../../../infrastructure/reactflow/nodeMetrics';
@@ -7,7 +7,7 @@ import { FileNodeBody } from './FileNodeBody';
 import { FileNodeConnectionHandles } from './FileNodeConnectionHandles';
 import { FileNodeHeader } from './FileNodeHeader';
 
-export const FileNode = memo(function FileNode({ id, data, selected }: NodeProps<FileFlowNode>) {
+export const FileNode = memo(function FileNode({ data, selected }: NodeProps<FileFlowNode>) {
   const {
     file,
     connections = { imports: [], exports: [] },
@@ -23,11 +23,6 @@ export const FileNode = memo(function FileNode({ id, data, selected }: NodeProps
   const isLight = themeName === 'light';
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
   const copyTimerRef = useRef<number | null>(null);
-  const updateNodeInternals = useUpdateNodeInternals();
-
-  useEffect(() => {
-    updateNodeInternals(id);
-  }, [collapsed, id, updateNodeInternals]);
 
   useEffect(() => {
     return () => {

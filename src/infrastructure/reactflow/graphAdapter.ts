@@ -1,7 +1,14 @@
 import { MarkerType, type Edge, type Node } from '@xyflow/react';
 import { computeDependencyLayers } from '../../domain/graph/dependencyLayers';
 import { parseDependencies } from '../../domain/graph/importParser';
-import type { DependencyEdge, FileNodeData, NodeConnections } from '../../domain/types';
+import { createAliasResolver } from '../../domain/graph/pathAliases';
+import type {
+  AliasConfigs,
+  DependencyEdge,
+  FileNodeData,
+  NodeConnections,
+} from '../../domain/types';
+import { isDenseCode } from '../../domain/workspace/filePolicy';
 import type { GraphThemeColors } from '../../presentation/theme/graphTheme';
 import { FILE_NODE_METRICS } from './nodeMetrics';
 
@@ -12,7 +19,14 @@ const RELAYOUT_Y_GAP = 80;
 const FALLBACK_NODE_WIDTH = 700;
 const FALLBACK_NODE_HEIGHT = 300;
 const SAME_COLUMN_X_TOLERANCE = 260;
+// A column wraps when it is taller than this and than a map with the shape of a screen.
+const MIN_COLUMN_HEIGHT = 1200;
+const MAP_ASPECT_RATIO = 1.6;
 export const LARGE_WORKSPACE_AUTO_COLLAPSE_THRESHOLD = 25;
+// A longer open card is taller than the screen at a readable zoom and hides the other cards.
+export const LARGE_FILE_LINE_THRESHOLD = 500;
+// Colouring this many lines at once takes a few seconds. Far more can freeze the tab.
+export const EXPAND_ALL_LINE_LIMIT = 15_000;
 
 export interface FileNodeFlowData extends Record<string, unknown> {
   file: FileNodeData;
@@ -54,11 +68,18 @@ function toFlowEdges(edges: DependencyEdge[]): DependencyFlowEdge[] {
 export function buildFlowGraph(
   files: FileNodeData[],
   onToggleCollapse: (filePath: string) => void,
+  aliasConfigs?: AliasConfigs,
 ): { nodes: FileFlowNode[]; edges: DependencyFlowEdge[]; autoCollapsed: boolean } {
-  const { edges: domainEdges, nodeConnections } = parseDependencies(files);
+  const { edges: domainEdges, nodeConnections } = parseDependencies(
+    files,
+    createAliasResolver(aliasConfigs, files),
+  );
   const layers = computeDependencyLayers(files, domainEdges);
   const columnNextY = new Map<number, number>();
-  const autoCollapsed = files.length > LARGE_WORKSPACE_AUTO_COLLAPSE_THRESHOLD;
+  const lineCounts = files.map((file) => file.content.split('\n').length);
+  const autoCollapsed =
+    files.length > LARGE_WORKSPACE_AUTO_COLLAPSE_THRESHOLD ||
+    lineCounts.reduce((total, count) => total + count, 0) > EXPAND_ALL_LINE_LIMIT;
 
   const outgoingCounts = new Map<string, number>();
   const incomingCounts = new Map<string, number>();
@@ -67,12 +88,14 @@ export function buildFlowGraph(
     incomingCounts.set(edge.target, (incomingCounts.get(edge.target) ?? 0) + 1);
   }
 
-  const nodes: FileFlowNode[] = files.map((file) => {
+  const nodes: FileFlowNode[] = files.map((file, fileIndex) => {
     const layerIndex = layers.get(file.path) ?? 0;
     const y = columnNextY.get(layerIndex) ?? 0;
 
-    const lineCount = file.content.split('\n').length;
-    const estimatedHeight = autoCollapsed
+    const lineCount = lineCounts[fileIndex];
+    const collapsed = 
+      autoCollapsed || lineCount > LARGE_FILE_LINE_THRESHOLD || isDenseCode(file.content);
+    const estimatedHeight = collapsed
       ? FILE_NODE_METRICS.headerHeight + 8
       : Math.min(lineCount * FILE_NODE_METRICS.lineHeight + 100, 1500);
     columnNextY.set(layerIndex, y + estimatedHeight + INITIAL_Y_SPACING);
@@ -87,7 +110,7 @@ export function buildFlowGraph(
         importerCount: incomingCounts.get(file.path) ?? 0,
         lineCount,
         layer: layerIndex,
-        collapsed: autoCollapsed,
+        collapsed,
         dimmed: false,
         highlightedLine: null,
         onToggleCollapse,
@@ -191,6 +214,9 @@ export function styleFocusEdges(
   return { edges: styledEdges, connectedIds };
 }
 
+// Reuses each dimmed copy, so dragging one card does not re-render all the others.
+const dimmedCopies = new WeakMap<FileFlowNode, FileFlowNode>();
+
 export function applyNodeDimming(
   nodes: FileFlowNode[],
   connectedIds: Set<string> | null,
@@ -210,7 +236,12 @@ export function applyNodeDimming(
     const shouldDim = !connectedIds.has(node.id);
     if (node.data.dimmed === shouldDim) return node;
     anyChanged = true;
-    return { ...node, data: { ...node.data, dimmed: shouldDim } };
+    let copy = dimmedCopies.get(node);
+    if (!copy) {
+      copy = { ...node, data: { ...node.data, dimmed: shouldDim } };
+      dimmedCopies.set(node, copy);
+    }
+    return copy;
   });
   return anyChanged ? dimmedNodes : nodes;
 }
@@ -239,17 +270,33 @@ export function shiftColumnNodesBelow(
   });
 }
 
-export function relayoutByMeasuredSize(nodes: FileFlowNode[]): FileFlowNode[] {
+function getCardSize(node: FileFlowNode): { width: number; height: number } {
+  return {
+    width: node.measured?.width ?? FALLBACK_NODE_WIDTH,
+    height: node.measured?.height ?? FALLBACK_NODE_HEIGHT,
+  };
+}
+
+/** Places each layer to the right of the one before. A layer that is too tall uses more columns. */
+export function relayoutByMeasuredSize(
+  nodes: FileFlowNode[],
+  getLayer: (node: FileFlowNode) => number = (node) => node.data.layer ?? 0,
+): FileFlowNode[] {
   const layerGroups = new Map<number, FileFlowNode[]>();
 
   for (const node of nodes) {
-    const layer = node.data.layer ?? 0;
+    const layer = getLayer(node);
     if (!layerGroups.has(layer)) layerGroups.set(layer, []);
     layerGroups.get(layer)!.push(node);
   }
 
   const positions = new Map<string, { x: number; y: number }>();
   const sortedLayers = [...layerGroups.keys()].sort((a, b) => a - b);
+  const mapArea = nodes.reduce((total, node) => {
+    const { width, height } = getCardSize(node);
+    return total + (width + RELAYOUT_X_GAP) * (height + RELAYOUT_Y_GAP);
+  }, 0);
+  const maxColumnHeight = Math.max(MIN_COLUMN_HEIGHT, Math.sqrt(mapArea / MAP_ASPECT_RATIO));
   let xOffset = 0;
 
   for (const layerKey of sortedLayers) {
@@ -258,8 +305,12 @@ export function relayoutByMeasuredSize(nodes: FileFlowNode[]): FileFlowNode[] {
     let maxWidth = 0;
 
     for (const node of group) {
-      const width = node.measured?.width ?? FALLBACK_NODE_WIDTH;
-      const height = node.measured?.height ?? FALLBACK_NODE_HEIGHT;
+      const { width, height } = getCardSize(node);
+      if (y > 0 && y + height > maxColumnHeight) {
+        xOffset += maxWidth + RELAYOUT_X_GAP;
+        y = 0;
+        maxWidth = 0;
+      }
       maxWidth = Math.max(maxWidth, width);
       positions.set(node.id, { x: xOffset, y });
       y += height + RELAYOUT_Y_GAP;
@@ -268,10 +319,64 @@ export function relayoutByMeasuredSize(nodes: FileFlowNode[]): FileFlowNode[] {
     xOffset += maxWidth + RELAYOUT_X_GAP;
   }
 
-  return nodes.map((node) => ({
-    ...node,
-    position: positions.get(node.id) ?? node.position,
-  }));
+  let anyChanged = false;
+  const nextNodes = nodes.map((node) => {
+    const position = positions.get(node.id);
+    if (!position || (position.x === node.position.x && position.y === node.position.y)) return node;
+    anyChanged = true;
+    return { ...node, position };
+  });
+  return anyChanged ? nextNodes : nodes;
+}
+
+export function isInFocusView(
+  edges: DependencyFlowEdge[],
+  focusPath: string,
+  filePath: string,
+): boolean {
+  return (
+    filePath === focusPath ||
+    edges.some(
+      ({ source, target }) =>
+        (source === focusPath && target === filePath) ||
+        (source === filePath && target === focusPath),
+    )
+  );
+}
+
+/**
+ * Places the files that import the focused file on its left and the files it imports on its right.
+ * Other cards are hidden, not removed, so React Flow does not have to measure them again.
+ */
+export function buildFocusView(
+  nodes: FileFlowNode[],
+  edges: DependencyFlowEdge[],
+  focusPath: string,
+): { nodes: FileFlowNode[]; edges: DependencyFlowEdge[]; visibleNodes: FileFlowNode[] } {
+  const visibleEdges = edges.filter(
+    (edge) => edge.source === focusPath || edge.target === focusPath,
+  );
+  const imported = new Set(visibleEdges.map((edge) => edge.target));
+  const importers = new Set(visibleEdges.map((edge) => edge.source));
+
+  const visibleNodes = relayoutByMeasuredSize(
+    nodes.filter(({ id }) => id === focusPath || imported.has(id) || importers.has(id)),
+    ({ id }) => {
+      if (id === focusPath) return 0;
+      // A file that is on both sides goes to the right.
+      return imported.has(id) ? 1 : -1;
+    },
+  );
+  const visibleById = new Map(visibleNodes.map((node) => [node.id, node]));
+  return {
+    nodes: nodes.map((node) => visibleById.get(node.id) ?? { ...node, hidden: true }),
+    edges: visibleEdges,
+    visibleNodes,
+  };
+}
+
+export function canExpandAllNodes(nodes: FileFlowNode[]): boolean {
+  return nodes.reduce((total, node) => total + node.data.lineCount, 0) <= EXPAND_ALL_LINE_LIMIT;
 }
 
 export function setAllNodesCollapsed(nodes: FileFlowNode[], collapsed: boolean): FileFlowNode[] {

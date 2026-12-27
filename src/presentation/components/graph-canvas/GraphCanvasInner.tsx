@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from 'react';
 import {
   Background,
   BackgroundVariant,
@@ -10,6 +10,7 @@ import {
   type OnEdgesChange,
   type OnNodesChange,
   type OnSelectionChangeParams,
+  type Viewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
@@ -17,6 +18,7 @@ import {
   ArrowLeft,
   ChevronDown,
   ChevronUp,
+  Focus,
   Info,
   Layers,
   RotateCcw,
@@ -33,6 +35,7 @@ import { useSyntaxTheme } from '../../../application/useSyntaxTheme';
 import type { UndoBanner } from '../../../application/useWorkspace';
 import type {
   FocusRequest,
+  FocusView,
   LoadingProgress,
   WorkspaceError,
   WorkspaceLoadSummary,
@@ -40,10 +43,12 @@ import type {
 } from '../../../domain/types';
 import {
   applyNodeDimming,
+  buildFocusView,
   styleFocusEdges,
   type DependencyFlowEdge,
   type FileFlowNode,
 } from '../../../infrastructure/reactflow/graphAdapter';
+import { exportMapPng } from '../../../infrastructure/exportPng';
 import { cn } from '../../theme/cn';
 import { getZoomActivationKey } from '../../theme/shortcuts';
 import { EmptyState } from '../EmptyState';
@@ -109,6 +114,38 @@ function TraceConnectionList({
   );
 }
 
+function NoticeBox({
+  isLight,
+  dismissLabel,
+  onDismiss,
+  children,
+  ...boxProps
+}: ComponentProps<'div'> & { isLight: boolean; dismissLabel: string; onDismiss: () => void }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={cn(
+        'pointer-events-auto flex items-center gap-3 rounded-lg border px-3.5 py-2 text-xs shadow-xl',
+        isLight
+          ? 'border-neutral-200 bg-white text-neutral-800'
+          : 'border-neutral-700 bg-[#181818] text-neutral-200',
+      )}
+      {...boxProps}
+    >
+      {children}
+      <button
+        type="button"
+        onClick={onDismiss}
+        aria-label={dismissLabel}
+        className="rounded p-1 opacity-70 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+      >
+        <X className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
 export interface GraphCanvasInnerProps {
   canvasRef: RefObject<HTMLElement | null>;
   nodes: FileFlowNode[];
@@ -127,6 +164,7 @@ export interface GraphCanvasInnerProps {
   loadingProgress: LoadingProgress | null;
   error: WorkspaceError | null;
   onDismissError: () => void;
+  onError: (error: WorkspaceError) => void;
   undoBanner: UndoBanner | null;
   onDismissUndo: () => void;
   onPauseUndoTimer: () => void;
@@ -149,6 +187,9 @@ export interface GraphCanvasInnerProps {
   onClearSelection: () => void;
   focusRequest: FocusRequest | null;
   onFocusComplete: () => void;
+  focusView: FocusView | null;
+  onEnterFocusView: (filePath: string) => void;
+  onExitFocusView: () => void;
   selectedFilePath: string | null;
   onSelectionChange: (filePaths: string[]) => void;
   relayoutNonce: number;
@@ -159,6 +200,7 @@ export interface GraphCanvasInnerProps {
   onShiftColumnForNode: (nodeId: string, heightDelta: number) => void;
   onClearPendingLayoutUpdate: () => void;
   areAllCollapsed: boolean;
+  canExpandAll: boolean;
   onToggleCollapseAll: () => void;
   onExpandAll: () => void;
   canSearch: boolean;
@@ -183,6 +225,7 @@ export function GraphCanvasInner({
   loadingProgress,
   error,
   onDismissError,
+  onError,
   undoBanner,
   onDismissUndo,
   onPauseUndoTimer,
@@ -205,6 +248,9 @@ export function GraphCanvasInner({
   onClearSelection,
   focusRequest,
   onFocusComplete,
+  focusView: requestedFocusView,
+  onEnterFocusView,
+  onExitFocusView,
   selectedFilePath,
   onSelectionChange,
   relayoutNonce,
@@ -215,19 +261,32 @@ export function GraphCanvasInner({
   onShiftColumnForNode,
   onClearPendingLayoutUpdate,
   areAllCollapsed,
+  canExpandAll,
   onToggleCollapseAll,
   onExpandAll,
   canSearch,
   onOpenSearch,
 }: GraphCanvasInnerProps) {
   const { themeName, graphColors } = useSyntaxTheme();
-  const { fitView } = useReactFlow();
+  const { fitView, getNodesBounds, getViewport, setViewport } = useReactFlow();
+  const viewportBeforeFocus = useRef<Viewport | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
+  // The focus view hides cards, so it must wait until all cards are measured and placed once.
+  const [isMapPlaced, setIsMapPlaced] = useState(skipAutoLayout);
+  const focusView = isMapPlaced ? requestedFocusView : null;
   const nodesInitialized = useNodesInitialized();
   const reducedMotion = useReducedMotion();
   const isLight = themeName === 'light';
 
   useFocusNode(focusRequest, onFocusComplete);
-  useAutoLayoutOnMeasure(nodes.length, onRelayoutSilently, skipAutoLayout);
+  const layoutAndFit = useCallback(() => {
+    onRelayoutSilently();
+    window.requestAnimationFrame(() => {
+      void fitView({ padding: 0.15 });
+      window.requestAnimationFrame(() => setIsMapPlaced(true));
+    });
+  }, [fitView, onRelayoutSilently]);
+  useAutoLayoutOnMeasure(nodes.length, layoutAndFit, skipAutoLayout);
   useRelayoutOnMeasureChange(
     pendingLayoutUpdate,
     nodes,
@@ -244,13 +303,30 @@ export function GraphCanvasInner({
     return () => window.cancelAnimationFrame(frameId);
   }, [fitView, reducedMotion, relayoutNonce]);
 
+  useEffect(() => {
+    if (!focusView) {
+      if (viewportBeforeFocus.current) void setViewport(viewportBeforeFocus.current);
+      viewportBeforeFocus.current = null;
+      return;
+    }
+    viewportBeforeFocus.current ??= getViewport();
+    // No animation: the cards have new places, so the old view shows an empty area.
+    if (focusView.shouldFit) void fitView({ padding: 0.15, maxZoom: 1 });
+  }, [fitView, focusView, getViewport, setViewport]);
+
+  const focusPath = focusView?.path ?? null;
+  const visibleMap = useMemo(
+    () =>
+      focusPath ? buildFocusView(nodes, edges, focusPath) : { nodes, edges, visibleNodes: nodes },
+    [edges, focusPath, nodes],
+  );
   const { edges: styledEdges, connectedIds } = useMemo(
-    () => styleFocusEdges(edges, selectedFilePath, graphColors),
-    [edges, graphColors, selectedFilePath],
+    () => styleFocusEdges(visibleMap.edges, focusPath ?? selectedFilePath, graphColors),
+    [focusPath, graphColors, selectedFilePath, visibleMap.edges],
   );
   const styledNodes = useMemo(
-    () => applyNodeDimming(nodes, connectedIds),
-    [connectedIds, nodes],
+    () => (focusPath ? visibleMap.nodes : applyNodeDimming(visibleMap.nodes, connectedIds)),
+    [connectedIds, focusPath, visibleMap.nodes],
   );
 
   const nodeById = useMemo(
@@ -301,11 +377,39 @@ export function GraphCanvasInner({
     [onSelectionChange],
   );
 
+  // While cards are being placed, the map size is not final and the image would be cut off.
+  const isLayoutSettled = nodesInitialized && pendingLayoutUpdate === null;
+
+  const handleExport = async () => {
+    if (!canvasRef.current || !directoryName) return;
+    setIsExporting(true);
+    try {
+      await exportMapPng(canvasRef.current, {
+        bounds: getNodesBounds(visibleMap.visibleNodes),
+        cardCount: visibleMap.visibleNodes.length,
+        background: graphColors.canvasBackground,
+        workspaceName: focusPath
+          ? `${directoryName}-${focusPath.split('/').pop()}`
+          : directoryName,
+      });
+    } catch {
+      onError({
+        title: 'Could not export the map',
+        message: 'The browser could not turn this map into an image.',
+        recoveryHint: 'Collapse the cards and try again. Smaller maps need less memory.',
+      });
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   const accentLinkClass = isLight
     ? 'text-blue-700 hover:bg-blue-50'
     : 'text-blue-400 hover:bg-blue-500/15';
 
-  const hasTopNotices = Boolean(error || undoBanner || autoCollapsedNotice || noEdgesNotice);
+  // "Expand all" would also change the hidden cards.
+  const showAutoCollapsedNotice = autoCollapsedNotice && !focusView;
+  const hasTopNotices = Boolean(error || undoBanner || showAutoCollapsedNotice || noEdgesNotice);
   const totalConnections =
     connectedNeighbors.outgoing.length + connectedNeighbors.incoming.length;
 
@@ -335,10 +439,14 @@ export function GraphCanvasInner({
           }
         }}
         nodesConnectable={false}
-        onlyRenderVisibleElements={nodesInitialized && pendingLayoutUpdate === null}
+        // Enter does nothing on a line. The trace drawer lists the same lines for the keyboard.
+        edgesFocusable={false}
+        nodesDraggable={!focusView}
+        deleteKeyCode={null}
+        onlyRenderVisibleElements={isLayoutSettled && !isExporting}
         nodeTypes={nodeTypes}
         fitView
-        minZoom={0.05}
+        minZoom={0.02}
         maxZoom={2}
         defaultViewport={{ x: 0, y: 0, zoom: 0.5 }}
         colorMode={themeName}
@@ -380,11 +488,19 @@ export function GraphCanvasInner({
           fileCount={fileCount}
           canSearch={canSearch}
           areAllCollapsed={areAllCollapsed}
+          canExpandAll={canExpandAll}
+          isFocusView={focusView !== null}
+          isExporting={isExporting}
+          canExport={isLayoutSettled && !isExporting}
           onToggleSidebar={onToggleSidebar}
           onToggleLegend={onToggleLegend}
           onCloseLegend={onCloseLegend}
           onRelayout={onRelayout}
           onToggleCollapseAll={onToggleCollapseAll}
+          onExitFocusView={onExitFocusView}
+          onExport={() => {
+            void handleExport();
+          }}
           onOpenSearch={onOpenSearch}
         />
       </ReactFlow>
@@ -455,19 +571,14 @@ export function GraphCanvasInner({
           )}
 
           {undoBanner && (
-            <div
-              role="status"
-              aria-live="polite"
+            <NoticeBox
+              isLight={isLight}
+              dismissLabel="Dismiss notice"
+              onDismiss={onDismissUndo}
               onMouseEnter={onPauseUndoTimer}
               onMouseLeave={onResumeUndoTimer}
               onFocusCapture={onPauseUndoTimer}
               onBlurCapture={onResumeUndoTimer}
-              className={cn(
-                'pointer-events-auto flex items-center gap-3 rounded-lg border px-3.5 py-2 text-xs shadow-xl',
-                isLight
-                  ? 'border-neutral-200 bg-white text-neutral-800'
-                  : 'border-neutral-700 bg-[#181818] text-neutral-100',
-              )}
             >
               <span>{undoBanner.message}</span>
               <button
@@ -481,76 +592,46 @@ export function GraphCanvasInner({
                 <RotateCcw className="h-3 w-3" aria-hidden="true" />
                 Undo
               </button>
-              <button
-                type="button"
-                onClick={onDismissUndo}
-                aria-label="Dismiss notice"
-                className="rounded p-1 opacity-70 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </div>
+            </NoticeBox>
           )}
 
-          {autoCollapsedNotice && (
-            <div
-              role="status"
-              aria-live="polite"
-              className={cn(
-                'pointer-events-auto flex items-center gap-3 rounded-lg border px-3.5 py-2 text-xs shadow-xl',
-                isLight
-                  ? 'border-neutral-200 bg-white text-neutral-800'
-                  : 'border-neutral-700 bg-[#181818] text-neutral-200',
-              )}
+          {showAutoCollapsedNotice && (
+            <NoticeBox
+              isLight={isLight}
+              dismissLabel="Dismiss auto-collapse notice"
+              onDismiss={onDismissAutoCollapsed}
             >
               <Layers className="h-3.5 w-3.5 shrink-0 text-blue-500" aria-hidden="true" />
-              <span>Opened {fileCount} files collapsed for readability.</span>
-              <button
-                type="button"
-                onClick={onExpandAll}
-                className={cn(
-                  'rounded px-2 py-1 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
-                  accentLinkClass,
-                )}
-              >
-                Expand all
-              </button>
-              <button
-                type="button"
-                onClick={onDismissAutoCollapsed}
-                aria-label="Dismiss auto-collapse notice"
-                className="rounded p-1 opacity-70 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </div>
+              <span>
+                Opened {fileCount} files collapsed for readability.
+                {!canExpandAll && ' There is too much code to expand at once.'}
+              </span>
+              {canExpandAll && (
+                <button
+                  type="button"
+                  onClick={onExpandAll}
+                  className={cn(
+                    'rounded px-2 py-1 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
+                    accentLinkClass,
+                  )}
+                >
+                  Expand all
+                </button>
+              )}
+            </NoticeBox>
           )}
 
           {noEdgesNotice && (
-            <div
-              role="status"
-              aria-live="polite"
-              className={cn(
-                'pointer-events-auto flex items-center gap-2.5 rounded-lg border px-3.5 py-2 text-xs shadow-xl',
-                isLight
-                  ? 'border-neutral-200 bg-white text-neutral-700'
-                  : 'border-neutral-700 bg-[#181818] text-neutral-300',
-              )}
+            <NoticeBox
+              isLight={isLight}
+              dismissLabel="Dismiss import notice"
+              onDismiss={onDismissNoEdgesNotice}
             >
               <Info className="h-3.5 w-3.5 shrink-0 text-blue-500" aria-hidden="true" />
               <span>
-                No relative ES imports found — path aliases (like <code>@/</code>) are not traced
-                yet.
+                No imports between these files were found. Packages are not traced.
               </span>
-              <button
-                type="button"
-                onClick={onDismissNoEdgesNotice}
-                aria-label="Dismiss import notice"
-                className="rounded p-1 opacity-70 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </div>
+            </NoticeBox>
           )}
         </div>
       )}
@@ -629,6 +710,21 @@ export function GraphCanvasInner({
               </span>
             )}
 
+            {totalConnections > 0 && focusPath !== selectedNode.id && (
+              <button
+                type="button"
+                onClick={() => onEnterFocusView(selectedNode.id)}
+                title="Show only this file and its connections (F)"
+                className={cn(
+                  'inline-flex items-center gap-1 rounded px-2 py-1 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
+                  accentLinkClass,
+                )}
+              >
+                <Focus className="h-3 w-3" aria-hidden="true" />
+                Focus
+              </button>
+            )}
+
             {canJumpBack && (
               <button
                 type="button"
@@ -657,7 +753,7 @@ export function GraphCanvasInner({
               )}
             >
               Clear
-              <kbd className="font-mono text-[11px] opacity-75">Esc</kbd>
+              {!focusView && <kbd className="font-mono text-[11px] opacity-75">Esc</kbd>}
             </button>
           </div>
         </div>
