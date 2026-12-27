@@ -8,9 +8,6 @@ interface WorkspaceTreeProps {
   tree: WorkspaceTreeNode[];
   isLight: boolean;
   onFileSelect: (filePath: string) => void;
-  hiddenPaths: Set<string>;
-  onToggleFileHidden: (filePath: string) => void;
-  onToggleFolderHidden: (folderPath: string) => void;
   selectedFilePath: string | null;
 }
 
@@ -18,9 +15,6 @@ export function WorkspaceTree({
   tree,
   isLight,
   onFileSelect,
-  hiddenPaths,
-  onToggleFileHidden,
-  onToggleFolderHidden,
   selectedFilePath,
 }: WorkspaceTreeProps) {
   const reducedMotion = useReducedMotion();
@@ -45,8 +39,6 @@ export function WorkspaceTree({
               isLight={isLight}
               reducedMotion={reducedMotion}
               onFileSelect={onFileSelect}
-              hiddenPaths={hiddenPaths}
-              onToggleFileHidden={onToggleFileHidden}
               selectedFilePath={selectedFilePath}
             />
           ) : (
@@ -57,9 +49,6 @@ export function WorkspaceTree({
               isLight={isLight}
               reducedMotion={reducedMotion}
               onFileSelect={onFileSelect}
-              hiddenPaths={hiddenPaths}
-              onToggleFileHidden={onToggleFileHidden}
-              onToggleFolderHidden={onToggleFolderHidden}
               selectedFilePath={selectedFilePath}
             />
           ),

@@ -18,7 +18,6 @@ export const FileNode = memo(function FileNode({ id, data, selected }: NodeProps
     dimmed,
     highlightedLine,
     onToggleCollapse,
-    onHideFile,
   } = data;
   const { syntaxTheme, codeBackground, lineNumberColor, themeName, graphColors } = useSyntaxTheme();
   const isLight = themeName === 'light';
@@ -62,11 +61,6 @@ export const FileNode = memo(function FileNode({ id, data, selected }: NodeProps
     onToggleCollapse(file.path);
   };
 
-  const handleHide = (event: React.MouseEvent) => {
-    event.stopPropagation();
-    onHideFile(file.path);
-  };
-
   return (
     <div
       className="group relative flex min-w-100 max-w-200 flex-col rounded-xl border shadow-sm transition-opacity duration-200"
@@ -88,7 +82,6 @@ export const FileNode = memo(function FileNode({ id, data, selected }: NodeProps
         copyState={copyState}
         collapsed={collapsed}
         onCopy={handleCopy}
-        onHide={handleHide}
         onToggleCollapse={handleToggleCollapse}
       />
 

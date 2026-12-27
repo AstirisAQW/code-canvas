@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Code2, EyeOff, FileCode2 } from 'lucide-react';
+import { Code2, FileCode2 } from 'lucide-react';
 import type { SearchResult, SymbolKind } from '../../../domain/types';
 import { cn } from '../../theme/cn';
 import { getFileColor } from '../../theme/fileTypeColors';
@@ -143,7 +143,6 @@ export function SearchResultRow({
           : isLight
             ? 'text-neutral-800 hover:bg-neutral-100'
             : 'text-neutral-200 hover:bg-white/5',
-        result.isHidden && 'opacity-80',
       )}
     >
       {result.kind === 'file' && (
@@ -236,21 +235,6 @@ export function SearchResultRow({
           </div>
         )}
       </div>
-
-      {result.isHidden && (
-        <span
-          className={cn(
-            'inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium',
-            isLight
-              ? 'border-neutral-300 bg-neutral-100 text-neutral-700'
-              : 'border-neutral-700 bg-neutral-800 text-neutral-300',
-          )}
-          title="Selecting will unhide this file on the canvas"
-        >
-          <EyeOff className="h-3 w-3" aria-hidden="true" />
-          Hidden
-        </span>
-      )}
     </button>
   );
 }

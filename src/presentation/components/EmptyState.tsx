@@ -1,4 +1,4 @@
-import { Eye, FolderOpen, Loader2, Play } from 'lucide-react';
+import { FolderOpen, Loader2, Play } from 'lucide-react';
 import { useSyntaxTheme } from '../../application/useSyntaxTheme';
 import type { LoadingProgress, WorkspaceLoadSummary, WorkspaceSource } from '../../domain/types';
 import { ALLOWED_EXTENSIONS } from '../../domain/workspace/filePolicy';
@@ -12,13 +12,11 @@ interface EmptyStateProps {
   loadingProgress: LoadingProgress | null;
   directoryName: string | null;
   fileCount: number;
-  hiddenCount: number;
   loadSummary: WorkspaceLoadSummary | null;
   onOpenFolder: () => void;
   onOpenGitHub: () => void;
   onLoadSample: () => void;
   onCancelLoading: () => void;
-  onShowAllHidden: () => void;
 }
 
 function CodeGraphMotif({ isLight }: { isLight: boolean }) {
@@ -77,13 +75,11 @@ export function EmptyState({
   loadingProgress,
   directoryName,
   fileCount,
-  hiddenCount,
   loadSummary,
   onOpenFolder,
   onOpenGitHub,
   onLoadSample,
   onCancelLoading,
-  onShowAllHidden,
 }: EmptyStateProps) {
   const { themeName, graphColors } = useSyntaxTheme();
   const isLight = themeName === 'light';
@@ -204,35 +200,6 @@ export function EmptyState({
               Load Sample Project
             </button>
           </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (directoryName && fileCount > 0 && hiddenCount >= fileCount) {
-    return (
-      <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6">
-        <div
-          className="pointer-events-auto max-w-sm rounded-xl border p-6 text-center shadow-xl"
-          style={{
-            backgroundColor: graphColors.emptyCardBg,
-            borderColor: graphColors.emptyCardBorder,
-          }}
-        >
-          <h2 className="mb-2 text-base font-semibold" style={{ color: graphColors.emptyHeadingText }}>
-            All {fileCount} files are hidden
-          </h2>
-          <p className="mb-5 text-sm leading-relaxed" style={{ color: graphColors.emptyBodyText }}>
-            Restore hidden files to resume tracing dependencies in &ldquo;{directoryName}&rdquo;.
-          </p>
-          <button
-            type="button"
-            onClick={onShowAllHidden}
-            className="inline-flex items-center justify-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-          >
-            <Eye className="h-4 w-4" aria-hidden="true" />
-            Show All Files
-          </button>
         </div>
       </div>
     );

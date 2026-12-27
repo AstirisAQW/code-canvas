@@ -58,7 +58,6 @@ function CodeCanvasApp() {
   const searchPalette = useSearchPalette({
     files: workspace.files,
     workspaceId: workspace.workspaceId,
-    hiddenPaths: workspace.hiddenPaths,
     shortcutDisabled: isGitHubModalOpen,
     onJumpToLocation: jumpToLocation,
     onAfterJump: handleAfterJump,
@@ -316,10 +315,6 @@ function CodeCanvasApp() {
         onCloseWorkspace={handleCloseWorkspace}
         onOpenSearch={searchPalette.open}
         onFileSelect={handleSidebarFileSelect}
-        hiddenPaths={workspace.hiddenPaths}
-        onToggleFileHidden={workspace.toggleFileHidden}
-        onToggleFolderHidden={workspace.toggleFolderHidden}
-        onShowAllHidden={workspace.showAllHidden}
         selectedFilePath={workspace.selectedFilePath}
       />
 
@@ -352,7 +347,6 @@ function CodeCanvasApp() {
         onDismissNoEdgesNotice={workspace.dismissNoEdgesNotice}
         directoryName={workspace.directoryName}
         fileCount={workspace.files.length}
-        hiddenCount={workspace.hiddenPaths.size}
         loadSummary={workspace.loadSummary}
         onOpenFolder={() => {
           void handleOpenFolder();
@@ -362,7 +356,6 @@ function CodeCanvasApp() {
           void handleLoadSample();
         }}
         onCancelLoading={workspace.cancelLoading}
-        onShowAllHidden={workspace.showAllHidden}
         onJumpToLocation={workspace.jumpToLocation}
         canJumpBack={workspace.canJumpBack}
         lastJumpBackName={workspace.lastJumpBackName}

@@ -31,7 +31,6 @@ function makeNode(
       dimmed,
       highlightedLine: null,
       onToggleCollapse: () => {},
-      onHideFile: () => {},
     },
     ...nodeOverrides,
   };
@@ -70,27 +69,26 @@ describe('graphAdapter', () => {
     expect(applyNodeDimming(reset, null)).toBe(reset);
   });
 
-  it('shifts only visible nodes below target in the same column', () => {
+  it('shifts only nodes below target in the same column', () => {
     const nodes = [
       makeNode('/top.ts', { position: { x: 0, y: 0 } }),
+      makeNode('/above.ts', { position: { x: 20, y: -100 } }),
       makeNode('/below.ts', { position: { x: 40, y: 200 } }),
-      makeNode('/hidden.ts', { position: { x: 0, y: 300 }, hidden: true }),
       makeNode('/other-col.ts', { position: { x: 700, y: 200 } }),
     ];
 
     const shifted = shiftColumnNodesBelow(nodes, '/top.ts', 150);
     expect(shifted.map((n) => [n.id, n.position.y])).toEqual([
       ['/top.ts', 0],
+      ['/above.ts', -100],
       ['/below.ts', 350],
-      ['/hidden.ts', 300],
       ['/other-col.ts', 200],
     ]);
   });
 
-  it('restacks columns by measured size while skipping hidden nodes', () => {
+  it('restacks columns by measured size', () => {
     const nodes = [
       makeNode('/l0-a.ts', { layer: 0, measured: { width: 420, height: 100 } }),
-      makeNode('/l0-hidden.ts', { layer: 0, hidden: true, position: { x: 0, y: 999 }, measured: { width: 420, height: 500 } }),
       makeNode('/l0-b.ts', { layer: 0, measured: { width: 450, height: 120 } }),
       makeNode('/l1-a.ts', { layer: 1, measured: { width: 400, height: 80 } }),
     ];
@@ -98,7 +96,6 @@ describe('graphAdapter', () => {
     const laidOut = relayoutByMeasuredSize(nodes);
     expect(laidOut.map((n) => [n.id, n.position])).toEqual([
       ['/l0-a.ts', { x: 0, y: 0 }],
-      ['/l0-hidden.ts', { x: 0, y: 999 }],
       ['/l0-b.ts', { x: 0, y: 180 }],
       ['/l1-a.ts', { x: 570, y: 0 }],
     ]);
@@ -106,7 +103,7 @@ describe('graphAdapter', () => {
 
   it('preserves untouched node references on bulk collapse and single-file navigation jumps', () => {
     const a = makeNode('/a.ts', { selected: true });
-    const b = makeNode('/b.ts', { hidden: true });
+    const b = makeNode('/b.ts');
     b.data.collapsed = true;
     const c = makeNode('/c.ts');
 
@@ -119,7 +116,6 @@ describe('graphAdapter', () => {
     const jumped = applyNavigationTarget([a, b, c], '/b.ts', 5);
     expect(jumped[0].selected).toBe(false);
     expect(jumped[1]).toMatchObject({
-      hidden: false,
       selected: true,
       data: { collapsed: false, highlightedLine: 5 },
     });

@@ -22,7 +22,6 @@ interface CanvasToolbarProps {
   isLegendOpen: boolean;
   directoryName: string | null;
   fileCount: number;
-  hiddenCount: number;
   canSearch: boolean;
   areAllCollapsed: boolean;
   onToggleSidebar: () => void;
@@ -31,7 +30,6 @@ interface CanvasToolbarProps {
   onRelayout: () => void;
   onToggleCollapseAll: () => void;
   onOpenSearch: () => void;
-  onShowAllHidden: () => void;
 }
 
 export function CanvasToolbar({
@@ -41,7 +39,6 @@ export function CanvasToolbar({
   isLegendOpen,
   directoryName,
   fileCount,
-  hiddenCount,
   canSearch,
   areAllCollapsed,
   onToggleSidebar,
@@ -50,7 +47,6 @@ export function CanvasToolbar({
   onRelayout,
   onToggleCollapseAll,
   onOpenSearch,
-  onShowAllHidden,
 }: CanvasToolbarProps) {
   const { toggleTheme } = useSyntaxTheme();
   const legendRef = useCloseOnOutsideClick(onCloseLegend);
@@ -150,38 +146,21 @@ export function CanvasToolbar({
 
         {!isSidebarOpen && directoryName && fileCount > 0 && (
           <div
-            className={cn(
-              'items-center gap-2 rounded-lg border px-3 py-1.5 text-xs shadow-md tabular-nums',
-              hiddenCount > 0 ? 'flex' : 'hidden md:flex',
-            )}
+            className="hidden items-center gap-2 rounded-lg border px-3 py-1.5 text-xs shadow-md tabular-nums md:flex"
             style={groupStyle}
           >
             <span
               className={cn(
-                'hidden max-w-36 truncate font-semibold md:inline',
+                'max-w-36 truncate font-semibold',
                 isLight ? 'text-neutral-900' : 'text-neutral-100',
               )}
               title={directoryName}
             >
               {directoryName}
             </span>
-            <span className={cn('hidden md:inline', isLight ? 'text-neutral-600' : 'text-neutral-400')}>
+            <span className={isLight ? 'text-neutral-600' : 'text-neutral-400'}>
               {fileCount} {fileCount === 1 ? 'file' : 'files'}
             </span>
-            {hiddenCount > 0 && (
-              <button
-                type="button"
-                onClick={onShowAllHidden}
-                className={cn(
-                  'rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
-                  isLight
-                    ? 'bg-blue-100 text-blue-800 hover:bg-blue-200'
-                    : 'bg-blue-500/20 text-blue-300 hover:bg-blue-500/30',
-                )}
-              >
-                Show {hiddenCount} hidden
-              </button>
-            )}
           </div>
         )}
       </Panel>
@@ -313,8 +292,7 @@ export function CanvasToolbar({
                     : 'border-neutral-800 text-neutral-400',
                 )}
               >
-                Traces relative ES imports &amp; re-exports. Hide files from card headers or the
-                sidebar. Repos over 25 files open collapsed.
+                Traces relative ES imports &amp; re-exports. Repos over 25 files open collapsed.
               </p>
             </div>
           )}

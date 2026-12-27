@@ -54,16 +54,12 @@ describe('searchEngine', () => {
     const response = executeSearch(index, {
       query: '',
       tab: 'all',
-      hiddenPaths: new Set(['/src/App.tsx']),
       recentJumps,
     });
 
     expect(response.sections.map((s) => s.id)).toEqual(['recent', 'files']);
     expect(response.sections[0].items[0].kind).toBe('symbol');
     expect(response.counts.all).toBe(3);
-    expect(response.sections[1].items.find((i) => i.filePath === '/src/App.tsx')?.isHidden).toBe(
-      true,
-    );
   });
 
   it('skips full-text code search for 1-character queries and enables it at >= 2 chars', () => {
@@ -72,7 +68,6 @@ describe('searchEngine', () => {
     const oneChar = executeSearch(index, {
       query: 't',
       tab: 'all',
-      hiddenPaths: new Set(),
       recentJumps: [],
     });
     expect(oneChar.codeSearchSkippedShortQuery).toBe(true);
@@ -81,7 +76,6 @@ describe('searchEngine', () => {
     const twoChars = executeSearch(index, {
       query: 'to',
       tab: 'all',
-      hiddenPaths: new Set(),
       recentJumps: [],
     });
     expect(twoChars.codeSearchSkippedShortQuery).toBe(false);
@@ -94,7 +88,6 @@ describe('searchEngine', () => {
     const allView = executeSearch(index, {
       query: 'token',
       tab: 'all',
-      hiddenPaths: new Set(),
       recentJumps: [],
     });
 
@@ -107,7 +100,6 @@ describe('searchEngine', () => {
     const codeTab = executeSearch(index, {
       query: 'token',
       tab: 'code',
-      hiddenPaths: new Set(),
       recentJumps: [],
     });
     const expandedCodeSection = codeTab.sections.find((s) => s.id === 'code');
@@ -127,7 +119,6 @@ describe('searchEngine', () => {
     const allView = executeSearch(index, {
       query: 'item',
       tab: 'all',
-      hiddenPaths: new Set(),
       recentJumps: [],
     });
     const fileSection = allView.sections.find((s) => s.id === 'files');
@@ -137,7 +128,6 @@ describe('searchEngine', () => {
     const filesTab = executeSearch(index, {
       query: 'item',
       tab: 'files',
-      hiddenPaths: new Set(),
       recentJumps: [],
     });
     expect(filesTab.sections[0].items).toHaveLength(15);

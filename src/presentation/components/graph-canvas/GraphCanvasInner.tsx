@@ -17,7 +17,6 @@ import {
   ArrowLeft,
   ChevronDown,
   ChevronUp,
-  EyeOff,
   Info,
   Layers,
   RotateCcw,
@@ -58,7 +57,6 @@ interface ConnectedJumpItem {
   filePath: string;
   fileName: string;
   line: number;
-  isHidden: boolean;
 }
 
 function TraceConnectionList({
@@ -95,28 +93,13 @@ function TraceConnectionList({
               )}
             >
               <span className="truncate">{item.fileName}</span>
-              <span className="flex shrink-0 items-center gap-1.5">
-                {item.isHidden && (
-                  <span
-                    className={cn(
-                      'inline-flex items-center gap-0.5 rounded border px-1 py-0.5 font-sans text-[11px] font-medium',
-                      isLight
-                        ? 'border-neutral-300 bg-neutral-100 text-neutral-700'
-                        : 'border-neutral-700 bg-neutral-800 text-neutral-300',
-                    )}
-                  >
-                    <EyeOff className="h-2.5 w-2.5" aria-hidden="true" />
-                    Hidden
-                  </span>
+              <span
+                className={cn(
+                  'shrink-0 tabular-nums',
+                  isLight ? 'text-neutral-600' : 'text-neutral-400',
                 )}
-                <span
-                  className={cn(
-                    'tabular-nums',
-                    isLight ? 'text-neutral-600' : 'text-neutral-400',
-                  )}
-                >
-                  :{item.line + 1}
-                </span>
+              >
+                :{item.line + 1}
               </span>
             </button>
           </li>
@@ -154,13 +137,11 @@ export interface GraphCanvasInnerProps {
   onDismissNoEdgesNotice: () => void;
   directoryName: string | null;
   fileCount: number;
-  hiddenCount: number;
   loadSummary: WorkspaceLoadSummary | null;
   onOpenFolder: () => void;
   onOpenGitHub: () => void;
   onLoadSample: () => void;
   onCancelLoading: () => void;
-  onShowAllHidden: () => void;
   onJumpToLocation: (filePath: string, line?: number) => void;
   canJumpBack: boolean;
   lastJumpBackName: string | null;
@@ -212,13 +193,11 @@ export function GraphCanvasInner({
   onDismissNoEdgesNotice,
   directoryName,
   fileCount,
-  hiddenCount,
   loadSummary,
   onOpenFolder,
   onOpenGitHub,
   onLoadSample,
   onCancelLoading,
-  onShowAllHidden,
   onJumpToLocation,
   canJumpBack,
   lastJumpBackName,
@@ -300,7 +279,6 @@ export function GraphCanvasInner({
           filePath: edge.target,
           fileName: targetNode?.data.file.name ?? edge.target,
           line: edge.data?.targetLine ?? 0,
-          isHidden: Boolean(targetNode?.hidden),
         });
       } else if (edge.target === selectedFilePath) {
         const sourceNode = nodeById.get(edge.source);
@@ -309,7 +287,6 @@ export function GraphCanvasInner({
           filePath: edge.source,
           fileName: sourceNode?.data.file.name ?? edge.source,
           line: edge.data?.sourceLine ?? 0,
-          isHidden: Boolean(sourceNode?.hidden),
         });
       }
     }
@@ -401,7 +378,6 @@ export function GraphCanvasInner({
           isLegendOpen={isLegendOpen}
           directoryName={directoryName}
           fileCount={fileCount}
-          hiddenCount={hiddenCount}
           canSearch={canSearch}
           areAllCollapsed={areAllCollapsed}
           onToggleSidebar={onToggleSidebar}
@@ -410,7 +386,6 @@ export function GraphCanvasInner({
           onRelayout={onRelayout}
           onToggleCollapseAll={onToggleCollapseAll}
           onOpenSearch={onOpenSearch}
-          onShowAllHidden={onShowAllHidden}
         />
       </ReactFlow>
 
@@ -694,13 +669,11 @@ export function GraphCanvasInner({
         loadingProgress={loadingProgress}
         directoryName={directoryName}
         fileCount={fileCount}
-        hiddenCount={hiddenCount}
         loadSummary={loadSummary}
         onOpenFolder={onOpenFolder}
         onOpenGitHub={onOpenGitHub}
         onLoadSample={onLoadSample}
         onCancelLoading={onCancelLoading}
-        onShowAllHidden={onShowAllHidden}
       />
     </main>
   );

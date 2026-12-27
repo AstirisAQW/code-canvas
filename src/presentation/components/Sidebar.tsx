@@ -24,10 +24,6 @@ interface SidebarProps {
   onCloseWorkspace: () => void;
   onOpenSearch: () => void;
   onFileSelect: (filePath: string) => void;
-  hiddenPaths: Set<string>;
-  onToggleFileHidden: (filePath: string) => void;
-  onToggleFolderHidden: (folderPath: string) => void;
-  onShowAllHidden: () => void;
   selectedFilePath: string | null;
 }
 
@@ -45,10 +41,6 @@ export function Sidebar({
   onCloseWorkspace,
   onOpenSearch,
   onFileSelect,
-  hiddenPaths,
-  onToggleFileHidden,
-  onToggleFolderHidden,
-  onShowAllHidden,
   selectedFilePath,
 }: SidebarProps) {
   const { themeName } = useSyntaxTheme();
@@ -213,21 +205,6 @@ export function Sidebar({
                   >
                     {files.length} {files.length === 1 ? 'file' : 'files'}
                   </span>
-                  {hiddenPaths.size > 0 && (
-                    <button
-                      type="button"
-                      onClick={onShowAllHidden}
-                      title="Show all hidden files in the graph"
-                      className={cn(
-                        'rounded px-2 py-0.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
-                        isLight
-                          ? 'bg-blue-100 text-blue-800 hover:bg-blue-200'
-                          : 'bg-blue-500/20 text-blue-300 hover:bg-blue-500/30',
-                      )}
-                    >
-                      Show {hiddenPaths.size} hidden
-                    </button>
-                  )}
                 </div>
 
                 {skippedDetails && (
@@ -274,9 +251,6 @@ export function Sidebar({
                   tree={workspaceTree}
                   isLight={isLight}
                   onFileSelect={onFileSelect}
-                  hiddenPaths={hiddenPaths}
-                  onToggleFileHidden={onToggleFileHidden}
-                  onToggleFolderHidden={onToggleFolderHidden}
                   selectedFilePath={selectedFilePath}
                 />
               </div>

@@ -25,7 +25,6 @@ export interface FileNodeFlowData extends Record<string, unknown> {
   dimmed: boolean;
   highlightedLine: number | null;
   onToggleCollapse: (filePath: string) => void;
-  onHideFile: (filePath: string) => void;
 }
 
 export type FileFlowNode = Node<FileNodeFlowData, 'fileNode'>;
@@ -55,7 +54,6 @@ function toFlowEdges(edges: DependencyEdge[]): DependencyFlowEdge[] {
 export function buildFlowGraph(
   files: FileNodeData[],
   onToggleCollapse: (filePath: string) => void,
-  onHideFile: (filePath: string) => void,
 ): { nodes: FileFlowNode[]; edges: DependencyFlowEdge[]; autoCollapsed: boolean } {
   const { edges: domainEdges, nodeConnections } = parseDependencies(files);
   const layers = computeDependencyLayers(files, domainEdges);
@@ -93,7 +91,6 @@ export function buildFlowGraph(
         dimmed: false,
         highlightedLine: null,
         onToggleCollapse,
-        onHideFile,
       },
       type: 'fileNode',
       dragHandle: '.custom-drag-handle',
@@ -228,7 +225,7 @@ export function shiftColumnNodesBelow(
   if (!target) return nodes;
 
   return nodes.map((node) => {
-    if (node.id === changedNodeId || node.hidden) return node;
+    if (node.id === changedNodeId) return node;
     const sameColumn = Math.abs(node.position.x - target.position.x) <= SAME_COLUMN_X_TOLERANCE;
     if (!sameColumn || node.position.y <= target.position.y) return node;
 
@@ -261,11 +258,6 @@ export function relayoutByMeasuredSize(nodes: FileFlowNode[]): FileFlowNode[] {
     let maxWidth = 0;
 
     for (const node of group) {
-      if (node.hidden) {
-        positions.set(node.id, node.position);
-        continue;
-      }
-
       const width = node.measured?.width ?? FALLBACK_NODE_WIDTH;
       const height = node.measured?.height ?? FALLBACK_NODE_HEIGHT;
       maxWidth = Math.max(maxWidth, width);
@@ -304,12 +296,9 @@ export function applyNavigationTarget(
     const isTarget = node.id === filePath;
     const nextHighlightedLine = isTarget && isLineJump ? line : null;
     const nextCollapsed = isTarget ? false : node.data.collapsed;
-    const nextHidden = isTarget ? false : Boolean(node.hidden);
-    const currentHidden = Boolean(node.hidden);
     const currentSelected = Boolean(node.selected);
 
     if (
-      currentHidden === nextHidden &&
       currentSelected === isTarget &&
       node.data.collapsed === nextCollapsed &&
       node.data.highlightedLine === nextHighlightedLine
@@ -320,7 +309,6 @@ export function applyNavigationTarget(
     anyChanged = true;
     return {
       ...node,
-      hidden: nextHidden,
       selected: isTarget,
       data: {
         ...node.data,

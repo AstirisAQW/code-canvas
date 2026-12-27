@@ -29,7 +29,6 @@ export interface SearchIndex {
 export interface SearchQueryOptions {
   query: string;
   tab: SearchTab;
-  hiddenPaths: ReadonlySet<string>;
   recentJumps: readonly RecentJump[];
 }
 
@@ -74,15 +73,9 @@ export function buildSearchIndex(files: FileNodeData[]): SearchIndex {
   return { files: indexedFiles, fileByPath, symbols };
 }
 
-function toRecentResult(
-  recent: RecentJump,
-  index: SearchIndex,
-  hiddenPaths: ReadonlySet<string>,
-): SearchResult | null {
+function toRecentResult(recent: RecentJump, index: SearchIndex): SearchResult | null {
   const entry = index.fileByPath.get(recent.filePath);
   if (!entry) return null;
-
-  const isHidden = hiddenPaths.has(recent.filePath);
 
   if (recent.kind === 'symbol' && recent.line !== undefined) {
     return {
@@ -95,7 +88,6 @@ function toRecentResult(
       symbolKind: recent.symbolKind ?? 'function',
       exported: recent.exported ?? false,
       preview: recent.preview ?? entry.trimmedLines[recent.line] ?? '',
-      isHidden,
       score: 0,
       matchIndices: [],
     };
@@ -109,7 +101,6 @@ function toRecentResult(
       fileName: recent.fileName,
       line: recent.line,
       lineText: entry.trimmedLines[recent.line] ?? recent.label,
-      isHidden,
       score: 0,
       matchIndices: [],
     };
@@ -121,7 +112,6 @@ function toRecentResult(
     filePath: recent.filePath,
     fileName: recent.fileName,
     directory: entry.directory,
-    isHidden,
     score: 0,
     nameMatchIndices: [],
   };
@@ -131,12 +121,12 @@ function buildEmptyQueryResponse(
   index: SearchIndex,
   options: SearchQueryOptions,
 ): SearchResponse {
-  const { tab, hiddenPaths, recentJumps } = options;
+  const { tab, recentJumps } = options;
   const sections: SearchSection[] = [];
 
   if (tab === 'all') {
     const recentItems = recentJumps
-      .map((item) => toRecentResult(item, index, hiddenPaths))
+      .map((item) => toRecentResult(item, index))
       .filter((item): item is SearchResult => item !== null)
       .slice(0, RECENT_LIMIT);
 
@@ -157,7 +147,6 @@ function buildEmptyQueryResponse(
         filePath: entry.file.path,
         fileName: entry.file.name,
         directory: entry.directory,
-        isHidden: hiddenPaths.has(entry.file.path),
         score: 0,
         nameMatchIndices: [],
       }));
@@ -178,7 +167,6 @@ function buildEmptyQueryResponse(
       filePath: entry.file.path,
       fileName: entry.file.name,
       directory: entry.directory,
-      isHidden: hiddenPaths.has(entry.file.path),
       score: 0,
       nameMatchIndices: [],
     }));
@@ -201,7 +189,6 @@ function buildEmptyQueryResponse(
       symbolKind: symbol.kind,
       exported: symbol.exported,
       preview: symbol.preview,
-      isHidden: hiddenPaths.has(symbol.filePath),
       score: 0,
       matchIndices: [],
     }));
@@ -230,11 +217,7 @@ function buildEmptyQueryResponse(
   };
 }
 
-function searchFiles(
-  index: SearchIndex,
-  query: string,
-  hiddenPaths: ReadonlySet<string>,
-): FileSearchResult[] {
+function searchFiles(index: SearchIndex, query: string): FileSearchResult[] {
   const matches: FileSearchResult[] = [];
 
   for (const entry of index.files) {
@@ -253,7 +236,6 @@ function searchFiles(
       filePath: entry.file.path,
       fileName: entry.file.name,
       directory: entry.directory,
-      isHidden: hiddenPaths.has(entry.file.path),
       score,
       nameMatchIndices: nameMatch?.indices ?? [],
     });
@@ -263,11 +245,7 @@ function searchFiles(
   return matches;
 }
 
-function searchSymbols(
-  index: SearchIndex,
-  query: string,
-  hiddenPaths: ReadonlySet<string>,
-): SymbolSearchResult[] {
+function searchSymbols(index: SearchIndex, query: string): SymbolSearchResult[] {
   const matches: SymbolSearchResult[] = [];
 
   for (const symbol of index.symbols) {
@@ -284,7 +262,6 @@ function searchSymbols(
       symbolKind: symbol.kind,
       exported: symbol.exported,
       preview: symbol.preview,
-      isHidden: hiddenPaths.has(symbol.filePath),
       score: nameMatch.score + (symbol.exported ? 15 : 0),
       matchIndices: nameMatch.indices,
     });
@@ -302,7 +279,6 @@ function searchSymbols(
 function searchCode(
   index: SearchIndex,
   query: string,
-  hiddenPaths: ReadonlySet<string>,
   perFileLimit: number,
 ): { items: CodeSearchResult[]; totalMatches: number } {
   const collected: CodeSearchResult[] = [];
@@ -335,7 +311,6 @@ function searchCode(
         fileName: entry.file.name,
         line: lineIndex,
         lineText: trimmedLine,
-        isHidden: hiddenPaths.has(entry.file.path),
         score: match.score,
         matchIndices: match.indices,
       });
@@ -358,14 +333,14 @@ export function executeSearch(index: SearchIndex, options: SearchQueryOptions): 
     return buildEmptyQueryResponse(index, options);
   }
 
-  const fileMatches = searchFiles(index, trimmed, options.hiddenPaths);
-  const symbolMatches = searchSymbols(index, trimmed, options.hiddenPaths);
+  const fileMatches = searchFiles(index, trimmed);
+  const symbolMatches = searchSymbols(index, trimmed);
 
   const runCodeSearch = trimmed.length >= MIN_CODE_QUERY_LENGTH;
   const codePerFileLimit =
     options.tab === 'code' ? TAB_CODE_PER_FILE_LIMIT : ALL_LIMITS.codePerFile;
   const codeMatches = runCodeSearch
-    ? searchCode(index, trimmed, options.hiddenPaths, codePerFileLimit)
+    ? searchCode(index, trimmed, codePerFileLimit)
     : { items: [], totalMatches: 0 };
 
   const sections: SearchSection[] = [];

@@ -10,7 +10,6 @@ import type {
   WorkspaceLoadSummary,
   WorkspaceSource,
 } from '../domain/types';
-import { isParentOf } from '../domain/workspace/workspaceTree';
 import { throwIfAborted } from '../infrastructure/concurrency';
 import { readDirectory, readFileList } from '../infrastructure/fileSystem';
 import {
@@ -76,7 +75,6 @@ export function useWorkspace() {
   const [loadSummary, setLoadSummary] = useState<WorkspaceLoadSummary | null>(null);
   const [autoCollapsedNotice, setAutoCollapsedNotice] = useState(false);
   const [noEdgesNotice, setNoEdgesNotice] = useState(false);
-  const [hiddenPaths, setHiddenPaths] = useState<Set<string>>(new Set());
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
   const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
   const [relayoutNonce, setRelayoutNonce] = useState(0);
@@ -177,49 +175,6 @@ export function useWorkspace() {
     [setNodes],
   );
 
-  const hideFile = useCallback(
-    (filePath: string) => {
-      const targetNode = nodesRef.current.find((node) => node.id === filePath);
-      const fileName = targetNode?.data.file.name ?? filePath.split('/').pop() ?? filePath;
-      const wasSelected = selectedPathRef.current === filePath;
-
-      setHiddenPaths((current) => {
-        const next = new Set(current);
-        next.add(filePath);
-        return next;
-      });
-      setNodes((currentNodes) =>
-        currentNodes.map((node) =>
-          node.id === filePath ? { ...node, hidden: true, selected: false } : node,
-        ),
-      );
-      if (wasSelected) {
-        setSelectedFilePath(null);
-      }
-
-      showUndoBanner(`Hid "${fileName}"`, () => {
-        setHiddenPaths((current) => {
-          const next = new Set(current);
-          next.delete(filePath);
-          return next;
-        });
-        setNodes((currentNodes) =>
-          currentNodes.map((node) => {
-            const nextSelected = wasSelected ? node.id === filePath : node.selected;
-            if (node.id === filePath) {
-              return { ...node, hidden: false, selected: nextSelected };
-            }
-            return nextSelected !== node.selected ? { ...node, selected: nextSelected } : node;
-          }),
-        );
-        if (wasSelected) {
-          setSelectedFilePath(filePath);
-        }
-      });
-    },
-    [setNodes, showUndoBanner],
-  );
-
   const clearPendingLayoutUpdate = useCallback(() => {
     setPendingLayoutUpdate(null);
   }, []);
@@ -247,7 +202,7 @@ export function useWorkspace() {
       await nextFrame();
       throwIfAborted(signal);
 
-      const graph = buildFlowGraph(nextFiles, toggleFileCollapsed, hideFile);
+      const graph = buildFlowGraph(nextFiles, toggleFileCollapsed);
       setLoadingProgress({
         phase: 'layout',
         current: nextFiles.length,
@@ -264,7 +219,6 @@ export function useWorkspace() {
       setAutoCollapsedNotice(graph.autoCollapsed);
       setNoEdgesNotice(nextFiles.length > 1 && graph.edges.length === 0);
       setWorkspaceId((current) => current + 1);
-      setHiddenPaths(new Set());
       setSelectedFilePath(null);
       setFocusRequest(null);
       setJumpHistory([]);
@@ -274,7 +228,7 @@ export function useWorkspace() {
       setNodes(graph.nodes);
       setEdges(graph.edges);
     },
-    [clearLineHighlight, clearUndoBanner, hideFile, setEdges, setNodes, toggleFileCollapsed],
+    [clearLineHighlight, clearUndoBanner, setEdges, setNodes, toggleFileCollapsed],
   );
 
   const loadSampleData = useCallback(async (): Promise<number> => {
@@ -456,7 +410,6 @@ export function useWorkspace() {
         directoryName,
         activeGitHubTarget,
         loadSummary,
-        hiddenPaths: new Set(hiddenPaths),
         selectedFilePath,
         nodes: snapshotNodes,
         edges,
@@ -473,7 +426,6 @@ export function useWorkspace() {
       setAutoCollapsedNotice(false);
       setNoEdgesNotice(false);
       setError(null);
-      setHiddenPaths(new Set());
       setSelectedFilePath(null);
       setFocusRequest(null);
       setJumpHistory([]);
@@ -491,7 +443,6 @@ export function useWorkspace() {
           setActiveGitHubTarget(snapshot.activeGitHubTarget);
           syncUrlWithGitHubTarget(snapshot.activeGitHubTarget);
           setLoadSummary(snapshot.loadSummary);
-          setHiddenPaths(snapshot.hiddenPaths);
           setSelectedFilePath(snapshot.selectedFilePath);
           setAutoCollapsedNotice(snapshot.autoCollapsedNotice);
           setNoEdgesNotice(snapshot.noEdgesNotice);
@@ -511,7 +462,6 @@ export function useWorkspace() {
       directoryName,
       edges,
       files,
-      hiddenPaths,
       loadSummary,
       noEdgesNotice,
       nodes,
@@ -533,105 +483,6 @@ export function useWorkspace() {
   const dismissNoEdgesNotice = useCallback(() => {
     setNoEdgesNotice(false);
   }, []);
-
-  const toggleFileHidden = useCallback(
-    (filePath: string) => {
-      if (!hiddenPaths.has(filePath)) {
-        hideFile(filePath);
-        return;
-      }
-
-      setHiddenPaths((current) => {
-        const next = new Set(current);
-        next.delete(filePath);
-        return next;
-      });
-      setNodes((currentNodes) =>
-        currentNodes.map((node) => (node.id === filePath ? { ...node, hidden: false } : node)),
-      );
-    },
-    [hiddenPaths, hideFile, setNodes],
-  );
-
-  const toggleFolderHidden = useCallback(
-    (folderPath: string) => {
-      const folderFiles = files
-        .filter((file) => isParentOf(folderPath, file.path))
-        .map((file) => file.path);
-      if (folderFiles.length === 0) return;
-
-      const allCurrentlyHidden = folderFiles.every((path) => hiddenPaths.has(path));
-      const targetHidden = !allCurrentlyHidden;
-      const previousHidden = new Set(hiddenPaths);
-      const previousSelected = selectedPathRef.current;
-
-      setHiddenPaths((current) => {
-        const next = new Set(current);
-        for (const path of folderFiles) {
-          if (targetHidden) next.add(path);
-          else next.delete(path);
-        }
-        return next;
-      });
-
-      const targetSet = new Set(folderFiles);
-      setNodes((currentNodes) =>
-        currentNodes.map((node) =>
-          targetSet.has(node.id)
-            ? { ...node, hidden: targetHidden, selected: targetHidden ? false : node.selected }
-            : node,
-        ),
-      );
-
-      const clearedSelection = Boolean(
-        targetHidden && previousSelected && targetSet.has(previousSelected),
-      );
-      if (clearedSelection) {
-        setSelectedFilePath(null);
-      }
-
-      if (targetHidden) {
-        const folderName = folderPath.split('/').filter(Boolean).pop() ?? folderPath;
-        showUndoBanner(`Hid folder "${folderName}"`, () => {
-          setHiddenPaths((current) => {
-            const next = new Set(current);
-            for (const path of folderFiles) {
-              if (previousHidden.has(path)) next.add(path);
-              else next.delete(path);
-            }
-            return next;
-          });
-          setNodes((currentNodes) =>
-            currentNodes.map((node) => {
-              const nextSelected =
-                clearedSelection && previousSelected
-                  ? node.id === previousSelected
-                  : node.selected;
-              if (targetSet.has(node.id)) {
-                return {
-                  ...node,
-                  hidden: previousHidden.has(node.id),
-                  selected: nextSelected,
-                };
-              }
-              return nextSelected !== node.selected ? { ...node, selected: nextSelected } : node;
-            }),
-          );
-          if (clearedSelection && previousSelected) {
-            setSelectedFilePath(previousSelected);
-          }
-        });
-      }
-    },
-    [files, hiddenPaths, setNodes, showUndoBanner],
-  );
-
-  const showAllHidden = useCallback(() => {
-    setHiddenPaths(new Set());
-    setNodes((currentNodes) =>
-      currentNodes.map((node) => (node.hidden ? { ...node, hidden: false } : node)),
-    );
-  }, [setNodes]);
 
   const areAllCollapsed = useMemo(
     () => nodes.length > 0 && nodes.every((node) => node.data.collapsed),
@@ -723,13 +574,6 @@ export function useWorkspace() {
         highlightTimeoutRef.current = null;
       }
 
-      setHiddenPaths((current) => {
-        if (!current.has(filePath)) return current;
-        const next = new Set(current);
-        next.delete(filePath);
-        return next;
-      });
-
       const isLineJump = line !== undefined;
       highlightedPathRef.current = isLineJump ? filePath : null;
 
@@ -816,7 +660,6 @@ export function useWorkspace() {
     autoCollapsedNotice,
     noEdgesNotice,
     undoBanner,
-    hiddenPaths,
     selectedFilePath,
     areAllCollapsed,
     focusRequest,
@@ -840,9 +683,6 @@ export function useWorkspace() {
     clearUndoBanner,
     pauseUndoTimer,
     resumeUndoTimer,
-    toggleFileHidden,
-    toggleFolderHidden,
-    showAllHidden,
     toggleCollapseAll,
     expandAllNodes,
     relayoutNodes,

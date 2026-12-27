@@ -76,7 +76,6 @@ export interface FileSearchResult {
   filePath: string;
   fileName: string;
   directory: string;
-  isHidden: boolean;
   score: number;
   nameMatchIndices: number[];
 }
@@ -91,7 +90,6 @@ export interface SymbolSearchResult {
   symbolKind: SymbolKind;
   exported: boolean;
   preview: string;
-  isHidden: boolean;
   score: number;
   matchIndices: number[];
 }
@@ -103,7 +101,6 @@ export interface CodeSearchResult {
   fileName: string;
   line: number;
   lineText: string;
-  isHidden: boolean;
   score: number;
   matchIndices: number[];
 }

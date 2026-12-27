@@ -14,7 +14,6 @@ const MAX_RECENTS = 8;
 interface UseSearchPaletteOptions {
   files: FileNodeData[];
   workspaceId: number;
-  hiddenPaths: ReadonlySet<string>;
   shortcutDisabled?: boolean;
   onJumpToLocation: (filePath: string, line?: number) => void;
   onAfterJump?: (announcement: string) => void;
@@ -87,7 +86,6 @@ export interface SearchPaletteController {
 export function useSearchPalette({
   files,
   workspaceId,
-  hiddenPaths,
   shortcutDisabled = false,
   onJumpToLocation,
   onAfterJump,
@@ -125,10 +123,9 @@ export function useSearchPalette({
       executeSearch(searchIndex, {
         query,
         tab: activeTab,
-        hiddenPaths,
         recentJumps,
       }),
-    [searchIndex, query, activeTab, hiddenPaths, recentJumps],
+    [searchIndex, query, activeTab, recentJumps],
   );
 
   const clampedActiveIndex =

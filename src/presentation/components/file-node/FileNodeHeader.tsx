@@ -4,7 +4,6 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
-  EyeOff,
   FileCode2,
 } from 'lucide-react';
 import type { FileNodeData } from '../../../domain/types';
@@ -23,7 +22,6 @@ interface FileNodeHeaderProps {
   copyState: 'idle' | 'copied' | 'error';
   collapsed: boolean;
   onCopy: (event: React.MouseEvent) => void;
-  onHide: (event: React.MouseEvent) => void;
   onToggleCollapse: (event: React.MouseEvent) => void;
 }
 
@@ -47,7 +45,6 @@ export function FileNodeHeader({
   copyState,
   collapsed,
   onCopy,
-  onHide,
   onToggleCollapse,
 }: FileNodeHeaderProps) {
   const compactDirectory = formatCompactDirectory(file.path);
@@ -58,7 +55,6 @@ export function FileNodeHeader({
         ? `Clipboard access blocked for ${file.name}`
         : `Copy ${file.name} source code`;
   const collapseLabel = collapsed ? `Expand ${file.name}` : `Collapse ${file.name}`;
-  const hideLabel = `Hide ${file.name} from graph`;
   const metricsSummary = `${importCount} outgoing imports, ${importerCount} incoming importers, ${lineCount} lines`;
 
   const actionButtonClass = cn(
@@ -154,17 +150,6 @@ export function FileNodeHeader({
             ) : (
               <Copy className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-          </button>
-          <button
-            type="button"
-            tabIndex={selected ? 0 : -1}
-            onClick={onHide}
-            aria-label={hideLabel}
-            title={hideLabel}
-            className={actionButtonClass}
-            style={{ color: graphColors.nodeIconText }}
-          >
-            <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
           <button
             type="button"

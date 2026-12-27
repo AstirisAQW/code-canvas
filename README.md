@@ -11,7 +11,7 @@ Local folders are read directly in the browser without uploading files to any se
 - **Shareable GitHub links:** Open `/?repo=owner/repo` (with optional `&branch=` and `&path=`) to auto-load a repository on page open.
 - **Line-to-line dependency tracing:** Traces single-line, multi-line, side-effect, and barrel re-export ES imports across dependency layers.
 - **Search palette (`Cmd/Ctrl+K`):** Fuzzy search across files, extracted symbols, and code lines with instant viewport jumps.
-- **Interactive trace HUD & controls:** Click a card to focus its connected files, hide files/folders with Undo (`Cmd/Ctrl+Z`), and switch between dark and light themes.
+- **Interactive trace HUD & controls:** Click a card to focus its connected files, collapse or auto-arrange cards with Undo (`Cmd/Ctrl+Z`), and switch between dark and light themes.
 - **Sample project:** Explore the built-in sample project without opening a folder.
 
 ## Requirements

@@ -17,7 +17,7 @@ export function useRelayoutOnMeasureChange(
   onComplete: () => void,
 ) {
   const measuredHeightsKey = nodes
-    .map((node) => (node.hidden ? '' : Math.round(node.measured?.height ?? 0)))
+    .map((node) => Math.round(node.measured?.height ?? 0))
     .join(',');
   const baselineKeyRef = useRef<string>(measuredHeightsKey);
   const trackedTokenRef = useRef<number>(0);
