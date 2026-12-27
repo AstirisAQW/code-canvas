@@ -1,14 +1,18 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
-import { vscDarkPlus, materialLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import a11yOneLight from 'react-syntax-highlighter/dist/esm/styles/prism/a11y-one-light';
+import vscDarkPlus from 'react-syntax-highlighter/dist/esm/styles/prism/vsc-dark-plus';
 import { SyntaxThemeContext, type PrismTheme } from '../../application/syntaxThemeContext';
 import type { ThemeMode } from '../../domain/types';
 import { GRAPH_THEME_COLORS } from '../theme/graphTheme';
 
 const THEME_STORAGE_KEY = 'code-canvas:theme';
+const LIGHT_LINE_NUMBER_COLOR = '#52525b';
 
 const SYNTAX_THEME_STYLES: Record<ThemeMode, PrismTheme> = {
   dark: vscDarkPlus,
-  light: materialLight,
+  // Most light themes are too pale to read. In this one every colour has a contrast above 4.5:1.
+  // Line numbers are styled as comments, which are italic here.
+  light: { ...a11yOneLight, linenumber: { color: LIGHT_LINE_NUMBER_COLOR, fontStyle: 'normal' } },
 };
 
 function readInitialTheme(): ThemeMode {
@@ -30,7 +34,7 @@ function getCodeBackground(theme: PrismTheme): string {
 
 function getLineNumberColor(theme: PrismTheme, mode: ThemeMode): string {
   if (mode === 'light') {
-    return '#52525b';
+    return LIGHT_LINE_NUMBER_COLOR;
   }
   const lineStyle = theme['.linenumber'] ?? theme['.token.comment'];
   return lineStyle?.color?.toString() ?? '#858585';

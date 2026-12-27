@@ -82,7 +82,7 @@
 }
 
 .react-flow__node:focus-visible {
-  outline: 2px solid #3b82f6;
+  outline: 2px solid #3b82f6 !important;
   outline-offset: 2px;
   border-radius: 0.75rem;
 }
@@ -93,7 +93,7 @@
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition: none !important;
     scroll-behavior: auto !important;
   }
 }
