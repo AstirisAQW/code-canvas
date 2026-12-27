@@ -289,4 +289,125 @@ describe('graph domain', () => {
       [3, '/src/helper.ts', 1],
     ]);
   });
+
+  it.each([
+    ['a multi-line export list', "import { foo } from './b';", ['const foo = 1;', 'export {', '  foo,', '};'], 1],
+    ['an "as default" export', "import foo from './b';", ['const foo = 1;', 'export { foo as default };'], 1],
+    ['a renamed export', "import { foo } from './b';", ['export { foo as bar };', 'export { baz as foo };'], 1],
+    [
+      'an export after a nested template literal',
+      "import { foo } from './b';",
+      ["const t = `${x ? `it's` : ''}", 'more`;', 'export const foo = 1;'],
+      2,
+    ],
+    ['a destructured export', "import { dec } from './b';", ['const s = 1;', 'export const {', '  inc,', '  x: dec = 1,', '} = s;'], 1],
+    ['a second declarator', "import { b } from './b';", ['const s = 1;', 'export const a = 1, b = 2;'], 1],
+    ['a namespace re-export', "import { ns } from './b';", ['const s = 1;', "export * as ns from './z';"], 1],
+    ['a generator', "import { foo } from './b';", ['const x = 1;', 'export function *foo() {}'], 1],
+  ])('finds the export line of %s', (_label, importLine, targetLines, expectedLine) => {
+    const { edges } = parseDependencies([
+      { name: 'a.ts', path: '/a.ts', language: 'typescript', content: importLine },
+      { name: 'b.ts', path: '/b.ts', language: 'typescript', content: targetLines.join('\n') },
+    ]);
+    expect(edges.map((edge) => edge.targetLine)).toEqual([expectedLine]);
+  });
+
+  const file = (path: string, content: string, language = 'typescript') => ({
+    name: path.split('/').pop()!,
+    path,
+    language,
+    content,
+  });
+
+  it('points at the star re-export that provides the name', () => {
+    const { edges } = parseDependencies([
+      file('/a.ts', "import { b } from './index';"),
+      file('/index.ts', "export * from './x';\nexport * from './y';"),
+      file('/x.ts', "export * from './index';\nexport const a = 1;"),
+      file('/y.ts', "export * from './z';"),
+      file('/z.ts', 'export const b = 1;'),
+    ]);
+    expect(edges.find((edge) => edge.source === '/a.ts')?.targetLine).toBe(1);
+  });
+
+  it('links to declaration files, but prefers the real code', () => {
+    const { edges } = parseDependencies([
+      file('/a.ts', "import { b } from './types';\nimport { c } from './both';"),
+      file('/types.d.ts', '\nexport declare const b: 1;'),
+      file('/both.d.ts', 'export declare const c: 1;'),
+      file('/both.js', 'export const c = 1;'),
+    ]);
+    expect(edges.map((edge) => [edge.target, edge.targetLine])).toEqual([
+      ['/types.d.ts', 1],
+      ['/both.js', 0],
+    ]);
+  });
+
+  it('ignores example imports in documents', () => {
+    const { edges } = parseDependencies([
+      file('/r.md', "Example:\n\n    import { b } from './b';\n", 'markdown'),
+      file('/b.ts', 'export const b = 1;'),
+    ]);
+    expect(edges).toEqual([]);
+  });
+
+  it('connects files that are imported on demand', () => {
+    const { edges } = parseDependencies([
+      file(
+        '/app.tsx',
+        [
+          "const Home = lazy(() => import('./home'));",
+          "const load = () => import(/* chunk */ './home');",
+          "const text = \"import('./home')\";",
+          "loader.import('./home');",
+        ].join('\n'),
+      ),
+      file('/home.tsx', 'const Home = () => null;\nexport default Home;'),
+    ]);
+    expect(edges.map((edge) => [edge.sourceLine, edge.targetLine])).toEqual([
+      [0, 1],
+      [1, 1],
+    ]);
+  });
+
+  it('joins an on-demand import to the named export that it uses', () => {
+    const page = file('/page.tsx', 'const x = 1;\nexport default x;\nexport function Page() {}');
+    const targetLine = (code: string) =>
+      parseDependencies([file('/app.tsx', code), page]).edges[0].targetLine;
+
+    expect(targetLine("lazy(() => import('./page').then((m) => ({ default: m.Page })));")).toBe(2);
+    expect(targetLine("import('./page')\n  .then(m => m.Page);")).toBe(2);
+    expect(targetLine("const { Page: P = null } = await import('./page');")).toBe(2);
+    expect(targetLine("const { default: P } = await import('./page');")).toBe(1);
+    expect(targetLine("import('./page').then((m) => m.default);")).toBe(1);
+  });
+
+  it('reads the code after an arrow function that returns a regular expression', () => {
+    const { edges } = parseDependencies([
+      file('/a.ts', "import { after } from './b';"),
+      file('/b.ts', 'const hasTick = (s: string) => /`/.test(s);\nexport const after = 1;'),
+    ]);
+    expect(edges[0].targetLine).toBe(1);
+  });
+
+  it.each([
+    ['on-demand imports', "{ a import('./x').then( ".repeat(20_000)],
+    ['spaces after import', 'import' + ' '.repeat(200_000)],
+    ['spaces inside an import', 'import a' + ' '.repeat(200_000) + 'b'],
+    ['imports without a source', '\nimport a'.repeat(50_000)],
+    ['open export braces', '\nexport { a'.repeat(40_000)],
+    ['open destructured exports', 'export const { a '.repeat(30_000)],
+    ['destructured types', 'export const {' + '}:a'.repeat(150_000)],
+    ['long export lists', 'export const q = 1, '.repeat(25_000)],
+    ['types in an export list', 'export const q = 1' + ',zz:a'.repeat(100_000)],
+    ['open regular expressions', '(/['.repeat(150_000)],
+  ])('reads a hostile file quickly: %s', (_name, content) => {
+    const start = performance.now();
+    parseDependencies([
+      file('/hostile.ts', content),
+      file('/user.ts', "import { zz } from './hostile';"),
+    ]);
+    // Normal time is far below one second. Without the limits it is many seconds.
+    expect(performance.now() - start).toBeLessThan(4000);
+  });
 });

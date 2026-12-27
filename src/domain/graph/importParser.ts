@@ -1,6 +1,7 @@
 import type { DependencyEdge, FileNodeData, NodeConnections } from '../types';
+import type { AliasResolver } from './pathAliases';
 
-function resolvePath(currentPath: string, importPath: string): string {
+export function resolvePath(currentPath: string, importPath: string): string {
   const currentParts = currentPath.split('/');
   currentParts.pop();
 
@@ -13,53 +14,55 @@ function resolvePath(currentPath: string, importPath: string): string {
   return currentParts.join('/');
 }
 
-function buildFilePathIndex(files: FileNodeData[]): Map<string, FileNodeData> {
-  const index = new Map<string, FileNodeData>();
-
-  for (const file of files) {
-    index.set(file.path, file);
-  }
-
-  return index;
-}
-
 const TS_ESM_JS_EXTENSION_PATTERN = /\.(?:js|jsx|mjs|cjs)$/i;
+// Each search must stop at the next statement and read a run of spaces only once.
+// Without these limits, a small hostile file can block the tab for minutes.
 const IMPORT_FROM_PATTERN =
-  /(?:^|[;\n])[ \t]*import\s+(?:type\s+)?([^;'"`]+?)\s+from\s+['"]([^'"]+)['"]/g;
+  /(?:^|[;\n])[ \t]*import\s+(?:type\s+)?([^\s;'"`](?:(?!\n[ \t]*import\s)[^;'"`])*?)(?<!\s)\s+from\s+['"]([^'"]+)['"]/g;
 const SIDE_EFFECT_IMPORT_PATTERN = /(?:^|[;\n])[ \t]*import\s+['"]([^'"]+)['"]/g;
+const DYNAMIC_IMPORT_PATTERN = /(?<![\w$.'"])import\s*\(\s*['"]([^'"]+)['"]\s*[,)]/g;
 const BARREL_REEXPORT_PATTERN =
-  /(?:^|[;\n])[ \t]*export\s+(?:type\s+)?(\*(?:\s+as\s+[A-Za-z_$][\w$]*)?|\{[^}]*\})\s+from\s+['"]([^'"]+)['"]/g;
+  /(?:^|[;\n])[ \t]*export\s+(?:type\s+)?(\*(?:\s+as\s+[A-Za-z_$][\w$]*)?|\{[^{}]*\})\s+from\s+['"]([^'"]+)['"]/g;
+
+const STAR_REEXPORT_PATTERN = /\bexport\s+(?:type\s+)?\*\s+from\s+['"]([^'"]+)['"]/g;
+const DESTRUCTURED_EXPORT_PATTERN =
+  /\bexport\s+(?:const|let|var)\s*([{[](?:(?!\bexport\s)[^;])*?[}\]])\s*(?::[^=;]{0,500})?=(?!=)/g;
+
+const FILE_SUFFIXES = ['.ts', '.tsx', '.js', '.jsx'];
+const RESOLVE_SUFFIXES = [
+  '',
+  ...FILE_SUFFIXES,
+  '.json',
+  ...FILE_SUFFIXES.map((suffix) => `/index${suffix}`),
+  '.d.ts',
+  '/index.d.ts',
+];
+
+function findBySuffix(
+  pathIndex: Map<string, FileNodeData>,
+  stem: string,
+  suffixes: string[],
+): FileNodeData | undefined {
+  const match = suffixes.find((suffix) => pathIndex.has(stem + suffix));
+  return match === undefined ? undefined : pathIndex.get(stem + match);
+}
 
 function findTargetFile(
   pathIndex: Map<string, FileNodeData>,
   resolvedPath: string,
 ): FileNodeData | undefined {
-  const direct =
-    pathIndex.get(resolvedPath) ??
-    pathIndex.get(`${resolvedPath}.ts`) ??
-    pathIndex.get(`${resolvedPath}.tsx`) ??
-    pathIndex.get(`${resolvedPath}.js`) ??
-    pathIndex.get(`${resolvedPath}.jsx`) ??
-    pathIndex.get(`${resolvedPath}.json`) ??
-    pathIndex.get(`${resolvedPath}/index.ts`) ??
-    pathIndex.get(`${resolvedPath}/index.tsx`) ??
-    pathIndex.get(`${resolvedPath}/index.js`) ??
-    pathIndex.get(`${resolvedPath}/index.jsx`);
+  const direct = findBySuffix(pathIndex, resolvedPath, RESOLVE_SUFFIXES);
   if (direct) return direct;
 
   if (TS_ESM_JS_EXTENSION_PATTERN.test(resolvedPath)) {
     const stem = resolvedPath.replace(TS_ESM_JS_EXTENSION_PATTERN, '');
-    return (
-      pathIndex.get(`${stem}.ts`) ??
-      pathIndex.get(`${stem}.tsx`) ??
-      pathIndex.get(`${stem}.js`) ??
-      pathIndex.get(`${stem}.jsx`)
-    );
+    return findBySuffix(pathIndex, stem, [...FILE_SUFFIXES, '.d.ts']);
   }
 
   return undefined;
 }
 
+const MAX_REGEX_LITERAL_LENGTH = 2000;
 const REGEX_PRECEDING_KEYWORDS = new Set([
   'return',
   'case',
@@ -85,6 +88,7 @@ function canStartRegexLiteral(source: string, slashIndex: number): boolean {
 
   const prev = source[cursor];
   if ('([,{;=!:?&|+-*%^~'.includes(prev)) return true;
+  if (prev === '>' && source[cursor - 1] === '=') return true;
 
   if (/[A-Za-z0-9_$]/.test(prev)) {
     let start = cursor;
@@ -98,10 +102,11 @@ function canStartRegexLiteral(source: string, slashIndex: number): boolean {
 }
 
 function findRegexLiteralEnd(source: string, slashIndex: number): number {
+  const limit = Math.min(source.length, slashIndex + MAX_REGEX_LITERAL_LENGTH);
   let cursor = slashIndex + 1;
   let inCharClass = false;
 
-  while (cursor < source.length) {
+  while (cursor < limit) {
     const ch = source[cursor];
     if (ch === '\n') return -1;
     if (ch === '\\') {
@@ -151,6 +156,35 @@ function consumeSingleLineQuote(
   return { chunk, nextIndex: index };
 }
 
+function findInterpolationEnd(source: string, startIndex: number): number {
+  let depth = 1;
+  let index = startIndex;
+
+  while (index < source.length) {
+    const ch = source[index];
+    if (ch === "'" || ch === '"') {
+      index = consumeSingleLineQuote(source, index, ch).nextIndex;
+      continue;
+    }
+    if (ch === '`') {
+      index = blankTemplateLiteral(source, index).nextIndex;
+      continue;
+    }
+    if (ch === '/' && canStartRegexLiteral(source, index)) {
+      const regexEnd = findRegexLiteralEnd(source, index);
+      if (regexEnd !== -1) index = regexEnd;
+    } else if (ch === '{') {
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return index + 1;
+    }
+    index += 1;
+  }
+
+  return index;
+}
+
 function blankTemplateLiteral(
   source: string,
   startIndex: number,
@@ -170,6 +204,12 @@ function blankTemplateLiteral(
     if (cur === '`') {
       chunk += '`';
       break;
+    }
+    if (cur === '$' && source[index] === '{') {
+      const end = findInterpolationEnd(source, index + 1);
+      chunk += source.slice(index - 1, end).replace(/[^\n]/g, ' ');
+      index = end;
+      continue;
     }
     chunk += cur === '\n' ? '\n' : ' ';
   }
@@ -300,43 +340,82 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function compileSymbolExportMatchers(symbols: string[]): RegExp[] {
-  const matchers: RegExp[] = [];
-  for (const symbol of symbols) {
-    const escaped = escapeRegex(symbol);
-    matchers.push(
-      new RegExp(
-        `\\bexport\\s+(?:(?:async\\s+)?function\\s*\\*?|(?:abstract\\s+)?class|const|let|var|(?:const\\s+)?enum|type|interface)\\s+${escaped}(?![\\w$])`,
-      ),
-      new RegExp(`\\bexport\\s+(?:type\\s+)?\\{[^}]*(?<![\\w$])${escaped}(?![\\w$])`),
-    );
-  }
-  return matchers;
+/** Lists the names that a destructuring pattern such as `{ a, b: c = 1, ...rest }` creates. */
+export function extractDestructuredNames(pattern: string): string[] {
+  return pattern.replace(/=[^,}\]]*/g, '').match(/(?<![\w$])[A-Za-z_$][\w$]*(?![\w$]|\s*:)/g) ?? [];
 }
 
-const DEFAULT_EXPORT_PATTERN = /\bexport\s+default\b/;
+function findDeclaredOffset(content: string, symbol: string): number {
+  if (!content.includes(symbol)) return -1;
+  const escaped = escapeRegex(symbol);
+  const offsets = [
+    `\\bexport\\s+(?:declare\\s+)?(?:(?:async\\s+)?function\\s*\\*\\s*|(?:(?:async\\s+)?function|(?:abstract\\s+)?class|const|let|var|(?:const\\s+)?enum|type|interface)\\s+)${escaped}(?![\\w$])`,
+    `\\bexport\\s+(?:type\\s+)?\\{[^{}]*(?<![\\w$])${escaped}(?![\\w$])(?!\\s+as\\b)`,
+    `\\bexport\\s+(?:type\\s+)?\\*\\s+as\\s+${escaped}(?![\\w$])`,
+  ].map((pattern) => content.search(new RegExp(pattern)));
+  for (const match of content.matchAll(DESTRUCTURED_EXPORT_PATTERN)) {
+    if (extractDestructuredNames(match[1]).includes(symbol)) offsets.push(match.index);
+  }
+  const found = offsets.filter((offset) => offset !== -1);
+  return found.length > 0 ? Math.min(...found) : -1;
+}
 
-function findExportLineIndex(
-  targetLines: string[],
-  hasDefault: boolean,
-  namedSymbols: string[],
-): number {
-  if (!hasDefault && namedSymbols.length === 0) return 0;
+/** Finds `b` in `export const a = 1, b = 2`. A default parameter looks the same, so try this last. */
+function findLaterDeclaratorOffset(content: string, symbol: string): number {
+  if (!content.includes(symbol)) return -1;
+  return content.search(
+    new RegExp(
+      `\\bexport\\s+(?:const|let|var)\\s(?:(?!\\n[\\w$}]|\\bexport\\s)[^;])*?,\\s*${escapeRegex(symbol)}\\s*(?::[^;=]{0,500})?=(?![=>])`,
+    ),
+  );
+}
 
-  const symbolMatchers = compileSymbolExportMatchers(namedSymbols);
-  for (let lineIndex = 0; lineIndex < targetLines.length; lineIndex++) {
-    const line = targetLines[lineIndex];
-    if (!line.includes('export')) continue;
+type ImportResolver = (fromPath: string, specifier: string) => FileNodeData | undefined;
 
-    if (hasDefault && DEFAULT_EXPORT_PATTERN.test(line)) {
-      return lineIndex;
+function createExportFinder(
+  resolveImport: ImportResolver,
+  contentByPath: Map<string, string>,
+) {
+  const cache = new Map<string, number>();
+
+  // Returns the offset of the statement that exports the name, or -1.
+  function findOffset(path: string, symbol: string): number {
+    const key = `${path}\n${symbol}`;
+    const cached = cache.get(key);
+    if (cached !== undefined) return cached;
+    // Files can re-export each other in a circle. This stops the second visit.
+    cache.set(key, -1);
+
+    const content = contentByPath.get(path) ?? '';
+    let offset = findDeclaredOffset(content, symbol);
+    if (offset === -1 && symbol !== 'default') {
+      for (const match of content.matchAll(STAR_REEXPORT_PATTERN)) {
+        const target = resolveImport(path, match[1]);
+        if (target && findOffset(target.path, symbol) !== -1) {
+          offset = match.index;
+          break;
+        }
+      }
     }
-    if (symbolMatchers.some((pattern) => pattern.test(line))) {
-      return lineIndex;
-    }
+    if (offset === -1) offset = findLaterDeclaratorOffset(content, symbol);
+    cache.set(key, offset);
+    return offset;
   }
 
-  return 0;
+  return function findExportLineIndex(
+    path: string,
+    hasDefault: boolean,
+    namedSymbols: string[],
+  ): number {
+    const content = contentByPath.get(path) ?? '';
+    const offsets = namedSymbols.map((symbol) => findOffset(path, symbol));
+    if (hasDefault) {
+      offsets.push(content.search(/\bexport\s+default\b/), findOffset(path, 'default'));
+    }
+    const found = offsets.filter((offset) => offset !== -1);
+    if (found.length === 0) return 0;
+    return content.slice(0, Math.min(...found)).split('\n').length - 1;
+  };
 }
 
 interface ParsedImportReference {
@@ -344,6 +423,24 @@ interface ParsedImportReference {
   specifier: string;
   hasDefault: boolean;
   namedSymbols: string[];
+}
+
+const DESTRUCTURED_AWAIT_PATTERN = /\{([^{}]*)\}\s*=\s*await\s+$/;
+const THEN_MEMBER_PATTERN =
+  /^\s*\.then\(\s*\(?\s*([A-Za-z_$][\w$]*)\s*\)?\s*=>\s*(?:\(\s*\{\s*default\s*:\s*)?\1\.([A-Za-z_$][\w$]*)/;
+const DYNAMIC_IMPORT_CONTEXT_LENGTH = 500;
+
+/** Finds the names that the code around `import('./x')` uses, written as an import clause. */
+function getDynamicImportClause(stripped: string, start: number, end: number): string {
+  const before = stripped.slice(Math.max(0, start - DYNAMIC_IMPORT_CONTEXT_LENGTH), start);
+  const destructured = before.match(DESTRUCTURED_AWAIT_PATTERN)?.[1];
+  if (destructured) {
+    return `{${destructured.replace(/=[^,]*/g, '').replace(/\s*:\s*/g, ' as ')}}`;
+  }
+  const after = stripped.slice(end, end + DYNAMIC_IMPORT_CONTEXT_LENGTH);
+  const member = after.match(THEN_MEMBER_PATTERN)?.[2];
+  // `lazy(() => import('./Page'))` uses the default export.
+  return member ? `{${member}}` : 'default';
 }
 
 function extractImportReferences(stripped: string): ParsedImportReference[] {
@@ -379,6 +476,11 @@ function extractImportReferences(stripped: string): ParsedImportReference[] {
     pushRef(keywordOffset, match[1], '');
   }
 
+  for (const match of stripped.matchAll(DYNAMIC_IMPORT_PATTERN)) {
+    const end = match.index + match[0].length;
+    pushRef(match.index, match[1], getDynamicImportClause(stripped, match.index, end));
+  }
+
   for (const match of stripped.matchAll(BARREL_REEXPORT_PATTERN)) {
     const fullIndex = match.index ?? 0;
     const keywordOffset = stripped.indexOf('export', fullIndex);
@@ -389,34 +491,49 @@ function extractImportReferences(stripped: string): ParsedImportReference[] {
   return references;
 }
 
-export function parseDependencies(files: FileNodeData[]): {
+export function parseDependencies(
+  files: FileNodeData[],
+  resolveAlias: AliasResolver = () => [],
+): {
   edges: DependencyEdge[];
   nodeConnections: Record<string, NodeConnections>;
 } {
   const edges: DependencyEdge[] = [];
   const nodeConnections: Record<string, NodeConnections> = {};
-  const pathIndex = buildFilePathIndex(files);
+  const pathIndex = new Map(files.map((file) => [file.path, file]));
   const strippedContentByPath = new Map<string, string>();
-  const strippedLinesByPath = new Map<string, string[]>();
 
   for (const file of files) {
     nodeConnections[file.path] = { imports: [], exports: [] };
-    const stripped = stripCommentsPreservingLines(file.content);
-    strippedContentByPath.set(file.path, stripped);
-    strippedLinesByPath.set(file.path, stripped.split('\n'));
+    strippedContentByPath.set(file.path, stripCommentsPreservingLines(file.content));
   }
 
+  const resolveImport: ImportResolver = (fromPath, specifier) => {
+    const candidates = specifier.startsWith('.')
+      ? [resolvePath(fromPath, specifier)]
+      : resolveAlias(fromPath, specifier);
+    for (const candidate of candidates) {
+      const target = findTargetFile(pathIndex, candidate);
+      if (target) return target;
+    }
+    return undefined;
+  };
+  const findExportLineIndex = createExportFinder(resolveImport, strippedContentByPath);
+
   for (const file of files) {
+    // Imports in a document are only examples.
+    if (file.language === 'markdown') continue;
     const references = extractImportReferences(strippedContentByPath.get(file.path) ?? '');
 
     for (const ref of references) {
-      if (!ref.specifier.startsWith('.')) continue;
-
-      const targetFile = findTargetFile(pathIndex, resolvePath(file.path, ref.specifier));
+      const targetFile = resolveImport(file.path, ref.specifier);
       if (!targetFile || targetFile.path === file.path) continue;
 
-      const targetLines = strippedLinesByPath.get(targetFile.path) ?? [];
-      const targetLineIndex = findExportLineIndex(targetLines, ref.hasDefault, ref.namedSymbols);
+      const targetLineIndex = findExportLineIndex(
+        targetFile.path,
+        ref.hasDefault,
+        ref.namedSymbols,
+      );
 
       if (!nodeConnections[file.path].imports.includes(ref.lineIndex)) {
         nodeConnections[file.path].imports.push(ref.lineIndex);

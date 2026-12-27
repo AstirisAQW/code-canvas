@@ -5,6 +5,14 @@ export interface FileNodeData {
   language: string;
 }
 
+/** Files such as tsconfig.json. They define import aliases and are not shown on the map. */
+export interface AliasConfigs {
+  /** The opened folder inside the repository, such as `/packages/web`, or empty for all of it. */
+  root: string;
+  /** Paths start at the repository, not at the opened folder. */
+  files: Array<{ path: string; content: string }>;
+}
+
 export interface DependencyEdge {
   id: string;
   source: string;
@@ -25,6 +33,13 @@ export interface WorkspaceTreeNode {
   isFile: boolean;
 }
 
+/** Shows one file and the files it is directly connected to. */
+export interface FocusView {
+  path: string;
+  /** False after a jump, because the jump moves the view itself. */
+  shouldFit: boolean;
+}
+
 export type ThemeMode = 'dark' | 'light';
 
 export type WorkspaceSource = 'local' | 'github' | 'sample';
@@ -39,6 +54,8 @@ export interface WorkspaceLoadSummary {
   skippedLarge: number;
   skippedUnsupported: number;
   readErrors: number;
+  /** GitHub cut off the file list, so files can be missing from the map. */
+  listIncomplete?: boolean;
 }
 
 export interface WorkspaceError {
