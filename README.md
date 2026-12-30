@@ -4,6 +4,8 @@ Code Canvas shows a local folder or a public GitHub repository as a map in your 
 
 There is no server. The files in a local folder never leave your browser.
 
+![Code Canvas with App.tsx selected and lines joining it to the files it imports](docs/images/preview.png)
+
 ## Quick start
 
 You need [Node.js](https://nodejs.org) 22.13 or newer (version 22), or 24 or newer.
@@ -21,11 +23,32 @@ Open the address shown in the terminal, then choose one:
 - **Open GitHub Repo** takes `owner/repo` or a GitHub link. Links to a branch, folder, file or commit also work. A file link opens the folder that holds the file.
 - **Explore Sample Project** opens a small built-in example.
 
+## Run with Docker
+
+You need [Docker](https://www.docker.com/products/docker-desktop/). You do not need Node.js. Run these commands from the main folder of the repository:
+
+```bash
+docker build -t code-canvas .
+docker run -d --name code-canvas -p 8080:80 code-canvas
+```
+
+Open `http://localhost:8080`.
+
+- **Stop:** `docker stop code-canvas`
+- **Start again:** `docker start code-canvas`
+- **After a code change:** run `docker rm -f code-canvas`, then build and run again.
+
 ## Features
 
 - **Follow imports line by line.** Select a card to highlight the files it uses and the files that use it.
 - **Focus view.** Press `F` to see only the selected file and its direct connections. Files that use it are on the left, files it uses are on the right.
+
+  ![Focus view with only App.tsx and the files directly connected to it](docs/images/focus-view.png)
+
 - **Search.** Find files, symbols and lines of code, and jump to them.
+
+  <img src="docs/images/search.png" alt="Search results for useAuth, grouped into files, symbols and code" width="600">
+
 - **Arrange the map.** Drag, collapse, expand or auto-arrange cards. Undo is available for a few seconds after you arrange, collapse or expand all cards, or close a project.
 - **Save as PNG.** Export the whole map or only the focus view. Very large maps are scaled down to fit browser limits.
 - **Share a GitHub map.** Copy the address from your browser: `/?repo=owner/repo`, with optional `&branch=` and `&path=`.
